@@ -4,15 +4,15 @@ name, customName, if 'autoname' is False the mothbox will use the name you suppl
 timezone,Australia/Sydney, this must be an official timezone from the list of linux timezones (supplied in the neighboring file)
 autoSystemTime,True, leave this as True and the mothbox will automatically set its own time
 manualTime,2026-02-22 15:26:11, if the autoSystemTime is False the mothbox will get set to whatever value you put here ONE time and then disable manual time setting (to prevent Groundhog Days) until you set AutosystemTime to False again 
-runtime, 55, put how long you want a photo session to go (in minutes). (default 55m for safe RTC shutdown margin) 
+runtime, 48, put how long you want a photo session to go (in minutes). (default 48m for safe RTC shutdown margin) 
 weekday,1;2;3;4;5;6;7, add or remove days 1-7 for monday through sunday 
-hour,18;19;20;21;22;23;0;1;2;3;4;5,specify what hour you want things to turn on in 24 timeframe separate multi values with a semicolon
+hour,19;20;21;22;23;0;1;2;3;4;5,specify what hour you want things to turn on in 24 timeframe separate multi values with a semicolon
 minute,0, specify a specific minute that the schedule will start
 second, 1,not currently used by the mothbox
-bat_voltage,11.1, nominal voltage of the battery (voltage is says on the battery like 12v or 24 v)
-bat_Wh,142, this is the watt-hours of power the battery is rated for - for talentcell pb1202b it is 142 - if your battery only have amp-hours you can multiply Ah by the voltage to get watt hours  
-bat_80perVolts,12.0, this is the voltage of the battery when its about 80 percent full (This helps you calibrate the overal battery percent meter for different batteries)
-bat_20perVolts,10.5, this is the voltage of the battery when it is about 20 percent full
+bat_voltage,22.2, nominal voltage of the battery (2S/2S2P TalentCell PB120B1 is 22.2V nominal)
+bat_Wh,568, this is the watt-hours of power the battery is rated for - 4x PB120B1 is 568 Wh  
+bat_80perVolts,24.0, this is the voltage of the battery when its about 80 percent full (This helps you calibrate the overal battery percent meter for different batteries)
+bat_20perVolts,21.0, this is the voltage of the battery when it is about 20 percent full
 wifissid, examplessid, write an SSID of a wifi you want to add to the pi 
 wifipass, examplepass, write the wifi password (not currently implemented)
 photo_interval,1, time in minutes between each photo or burst cycle. Default is 1 minute
