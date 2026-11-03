@@ -1,0 +1,1 @@
+burst_interval_s=6.0

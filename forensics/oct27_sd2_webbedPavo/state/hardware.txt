@@ -1,0 +1,7 @@
+hardware=pro
+detected_by=settings
+i2c_found=0x20,0x21,0x22,0x29,0x40
+voltage_sensor=ina219
+light_sensor=ltr-303
+settle_s=0.2
+detected_at=2026-10-27T19:30:12

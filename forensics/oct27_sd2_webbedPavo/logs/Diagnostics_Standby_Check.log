@@ -1,0 +1,44 @@
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-24 14:29:01
+Run label: Standby_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 20.172 V, Current: 0.021 A   [ina219]
+5v to pi: 5.32382
+cputemp: 55.65
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 129.25591 , Channels: CH0(V+IR)=27974, CH1(IR)=0
+--end diagnostics------------------------------------
+
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-27 01:55:21
+Run label: Standby_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 11.760 V, Current: 0.023 A   [ina219]
+5v to pi: 5.3332
+throttled: 0x0  (nothing since boot)
+cputemp: 21.0
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 0.00000 , Channels: CH0(V+IR)=0, CH1(IR)=2
+--end diagnostics------------------------------------
+
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-27 06:00:38
+Run label: Standby_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 14.780 V, Current: 0.021 A   [ina219]
+5v to pi: 5.3332
+throttled: 0x0  (nothing since boot)
+cputemp: 14.4
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 0.00494 , Channels: CH0(V+IR)=2, CH1(IR)=6
+--end diagnostics------------------------------------
+

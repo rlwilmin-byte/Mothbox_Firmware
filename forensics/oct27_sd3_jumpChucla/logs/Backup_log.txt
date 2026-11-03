@@ -1,0 +1,229 @@
+----------------- STARTING BACKUP FILES-------------------
+Current time: 2026-10-22 21:41:01
+Desktop Total    Storage: 	7.232843776
+Desktop Available Storage: 	0.78966784
+~~~sorting disks~~~~~~
+External Drives (Ranked by Total Size - Descending):
+/media/sda1: total size 250.244366336 GB - available size 250.244333568 GB
+~~~sorted~~~~~~
+Internal storage threshold: 9.663676416
+Low internal storage — purging oldest backed-up photos (external storage confirmed present).
+Internal storage after purge: 0.79 GB available
+chosen Disk: /media/sda1
+total available 	250.244366336
+external available 	250.244333568
+[Backup] No photos in photos/ pending backup.
+Logs successfully copied to external backup folder: /media/sda1/logs_jumpChucla
+stuff worked out BACKUP COMPLETE
+end
+Backup interval check: 2.00 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+Backup interval check: 2.99 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+Backup interval check: 3.99 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+Backup interval check: 5.00 min elapsed, threshold 4.5 min (interval=5)
+----------------- STARTING BACKUP FILES-------------------
+Current time: 2026-10-22 21:46:01
+Desktop Total    Storage: 	125.270499328
+Desktop Available Storage: 	118.562234368
+~~~sorting disks~~~~~~
+External Drives (Ranked by Total Size - Descending):
+/media/sda1: total size 250.244366336 GB - available size 250.244202496 GB
+~~~sorted~~~~~~
+Internal storage threshold: 9.663676416
+More than 9GB remain so original backed up files are kept
+chosen Disk: /media/sda1
+total available 	250.244366336
+external available 	250.244202496
+[Backup] Total photos pending backup: 16 files (0.26 GB)
+[Backup] Batch complete: 16 photos moved to backup (265.0 MB transferred).
+Logs successfully copied to external backup folder: /media/sda1/logs_jumpChucla
+stuff worked out BACKUP COMPLETE
+end
+Backup interval check: 1.00 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+Backup interval check: 2.00 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+Backup interval check: 3.00 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+Backup interval check: 4.01 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+Backup interval check: 4.99 min elapsed, threshold 4.5 min (interval=5)
+----------------- STARTING BACKUP FILES-------------------
+Current time: 2026-10-22 21:51:01
+Desktop Total    Storage: 	125.270499328
+Desktop Available Storage: 	117.895917568
+~~~sorting disks~~~~~~
+External Drives (Ranked by Total Size - Descending):
+/media/sda1: total size 250.244366336 GB - available size 249.978781696 GB
+~~~sorted~~~~~~
+Internal storage threshold: 9.663676416
+More than 9GB remain so original backed up files are kept
+chosen Disk: /media/sda1
+total available 	250.244366336
+external available 	249.978781696
+[Backup] Total photos pending backup: 40 files (0.66 GB)
+[Backup] Batch complete: 40 photos moved to backup (664.0 MB transferred).
+Logs successfully copied to external backup folder: /media/sda1/logs_jumpChucla
+stuff worked out BACKUP COMPLETE
+end
+Backup interval check: 0.99 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+Backup interval check: 1.99 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+Backup interval check: 2.99 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+Backup interval check: 3.99 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+Backup interval check: 3124.97 min elapsed, threshold 4.5 min (interval=5)
+----------------- STARTING BACKUP FILES-------------------
+Current time: 2026-10-25 02:01:01
+Desktop Total    Storage: 	125.270499328
+Desktop Available Storage: 	117.359607808
+~~~sorting disks~~~~~~
+External Drives (Ranked by Total Size - Descending):
+/media/sda1: total size 250.24331776 GB - available size 250.243284992 GB
+~~~sorted~~~~~~
+Internal storage threshold: 9.663676416
+More than 9GB remain so original backed up files are kept
+chosen Disk: /media/sda1
+total available 	250.24331776
+external available 	250.243284992
+[Backup] No photos in photos/ pending backup.
+Logs successfully copied to external backup folder: /media/sda1/logs_jumpChucla
+stuff worked out BACKUP COMPLETE
+end
+Backup interval check: 1.00 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+Backup interval check: 2.00 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+Backup interval check: 3.00 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+Backup interval check: 4.00 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+Backup interval check: 5.00 min elapsed, threshold 4.5 min (interval=5)
+----------------- STARTING BACKUP FILES-------------------
+Current time: 2026-10-25 02:06:01
+Desktop Total    Storage: 	125.270499328
+Desktop Available Storage: 	116.832653312
+~~~sorting disks~~~~~~
+External Drives (Ranked by Total Size - Descending):
+/media/sda1: total size 250.24331776 GB - available size 250.242924544 GB
+~~~sorted~~~~~~
+Internal storage threshold: 9.663676416
+More than 9GB remain so original backed up files are kept
+chosen Disk: /media/sda1
+total available 	250.24331776
+external available 	250.242924544
+[Backup] Total photos pending backup: 32 files (0.53 GB)
+[Backup] Batch complete: 32 photos moved to backup (526.8 MB transferred).
+Logs successfully copied to external backup folder: /media/sda1/logs_jumpChucla
+stuff worked out BACKUP COMPLETE
+end
+Backup interval check: 0.98 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+Backup interval check: 1.99 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+Backup interval check: 2.98 min elapsed, threshold 4.5 min (interval=5)
+Backup not due yet (interval=5 min). Skipping.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.
+[Backup] TakePhoto is actively capturing/bursting -- deferring backup to prevent compound inrush power sag.

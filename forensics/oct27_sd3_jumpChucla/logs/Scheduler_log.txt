@@ -1,0 +1,1156 @@
+
+╔══════════════════════════════════════════════════════════╗
+║       MOTHBOX SCHEDULER  —  STARTING             ║
+║  Boot time : 2026-10-22 05:40:22                          ║
+╚══════════════════════════════════════════════════════════╝
+
+============================================================
+  [ STARTUP -- Hardware ]
+============================================================
+Model:  Raspberry Pi 5 Model B Rev 1.1
+RAM:    4049 MB RAM
+Serial: c645245f21a2814b
+OS:     bookworm
+  ✅ EEPROM settings verified correct.
+  ✅ Mothbox hardware: PRO  (by settings; i2c: ['0x20', '0x21', '0x22', '0x29', '0x40']; voltage sensor: ina219; light sensor: ltr-303)
+
+============================================================
+  [ STARTUP -- Configuration ]
+============================================================
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+  •  Loaded settings: {'runtime': 55, 'photo_interval': 1, 'capture_mode': 'burst', 'burst_count': 8, 'burst_interval_s': 6.0, 'backup_interval': 5, 'hardware': 'pro', 'utc_off': 0, 'ssid': 'examplessid', 'wifipass': 'examplepass', 'manualTime': '2026-02-22 15:26:11', 'autoSystemTime': 'true', 'timezone': 'Australia/Sydney', 'autoname': 'true', 'name': 'customName', 'onlyflash': 0, 'bat_voltage': 11.1, 'bat_Wh': 142.0, 'bat_80perVolts': 12.0, 'bat_20perVolts': 10.5, 'epaper_mode': 'sparse', 'enable_gps': False, 'enable_wifi': False, 'weekday': '1;2;3;4;5;6;7', 'hour': '19;20;21;22;23;0;1;2;3;4;5', 'minute': '0', 'second': '1', 'newwifidetected': True}
+  •  Timezone set to: Australia/Sydney -- running TimezoneUpdater...
+TimezoneUpdater: Updating timezone America/Panama → Australia/Sydney
+TimezoneUpdater: Active TZ=Australia/Sydney, UTC offset=11.0
+
+  •  Time mode: AUTO (NTP)
+  ✅ Confirmed time: 2026-10-22 21:40:24   (RPi model 5)
+
+============================================================
+  [ STARTUP -- Identity ]
+============================================================
+  •  Auto-name enabled: true
+  ✅ Device name (auto): jumpChucla
+[pro] switches on: ['Active'] -> /var/lib/mothbox/state/switches.txt
+  •  Switches -- Active:1  Debug:0  C1:0  U1:0  HI:0
+  •  Schedule source: CSV settings
+
+============================================================
+  [ CONFIGURATION -- Scheduling ]
+============================================================
+  •  Schedule source: CSV settings
+  •  Capture mode: burst (burst_count=8, burst_interval=6.0s)
+  •  Backup interval: 5 min (read live by Backup_Files.py)
+  •  Hardware override in settings: pro
+  •  Cron expression : 0 19,20,21,22,23,0,1,2,3,4,5 * * 1,2,3,4,5,6,7
+  •  UTC offset      : 11.0
+[OK] RTC confirms wake alarm armed for 2026-10-22 22:00:00 (epoch 1792666800)
+  ✅ Next wakeup alarm set for: 2026-10-22 22:00:00
+
+============================================================
+  [ CONFIGURATION -- Mode ]
+============================================================
+  ✅ Mode determined: ACTIVE
+Mode is ACTIVE -- running headless (multi-user default)
+Mode is ACTIVE -- disabling wifi
+
+============================================================
+  [ CONFIGURATION -- WiFi Provisioning ]
+============================================================
+  •  WiFi provisioning check -- SSID from CSV: 'examplessid', new=False, mode=ACTIVE
+  •  No new WiFi credentials found -- skipping.
+
+============================================================
+  [ CONFIGURATION -- Camera ]
+============================================================
+[OK]   Camera detected via rpicam-hello (attempt 1, 11s into boot).
+
+============================================================
+  [ LAUNCH -- Media Health Check ]
+============================================================
+  ⚠️  [MEDIA] Internal SD cushion low: 0.74 GB free (< 8.0 GB safety cushion).
+
+============================================================
+  [ MEDIA ALERT -- SD CUSHION LOW ]
+============================================================
+  ⚠️  Active media warning: SD CUSHION LOW. Operator intervention may be required.
+  ⚠️  [Scheduler] Media check warning: SD CUSHION LOW
+Blinking 5 time(s) at 0.2s per phase (OK - quick)...
+Attract Lights On
+Attract Lights Off
+Attract Lights Off
+Attract Lights On
+Attract Lights Off
+Attract Lights Off
+Attract Lights On
+Attract Lights Off
+Attract Lights Off
+Attract Lights On
+Attract Lights Off
+Attract Lights Off
+Attract Lights On
+Attract Lights Off
+Attract Lights Off
+
+============================================================
+  [ LAUNCH -- Schedule Check ]
+============================================================
+  ✅ Within schedule window -- staying awake.
+
+============================================================
+  [ CONFIGURATION -- Sensors & Diagnostics ]
+============================================================
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-22 21:40:33
+Run label: Startup_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 11.588 V, Current: 0.025 A   [ina219]
+5v to pi: 5.33588
+cputemp: 22.65
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 0.01210 , Channels: CH0(V+IR)=2, CH1(IR)=2
+--end diagnostics------------------------------------
+
+============================================================
+  [ LAUNCH -- GPS ]
+============================================================
+  •  GPS disabled in settings (enable_gps=False) -- skipping.
+
+============================================================
+  [ LAUNCH -- Display ]
+============================================================
+  ⚠️  [Scheduler] Alert active (media='SD CUSHION LOW', camera='ok') -- forcing ePaper display update.
+Attract Lights Off
+  •  Quiescent delay (5s) for power rail and PMIC settling prior to ePaper update...
+  •  Updating ePaper display (if available)...
+Mothbox Name: jumpChucla
+Current Mothbox MODE:  ACTIVE
+[UpdateDisplay] Root filesystem not yet expanded -- showing wait screen.
+
+
+============================================================
+  [ LAUNCH -- Final Mode ]
+============================================================
+  ✅ Mode is ACTIVE -- session running.
+Attract Lights On
+
+============================================================
+  [ LAUNCH -- Session Timer ]
+============================================================
+  •  Session aligned to next wake boundary: running for 15.1 min instead of 55 min.
+  •  Session will run for 15.1 minute(s) then shut down.
+
+╔══════════════════════════════════════════════════════════╗
+║       MOTHBOX SCHEDULER  —  STARTING             ║
+║  Boot time : 2026-10-22 21:41:38                          ║
+╚══════════════════════════════════════════════════════════╝
+
+============================================================
+  [ STARTUP -- Hardware ]
+============================================================
+Model:  Raspberry Pi 5 Model B Rev 1.1
+RAM:    4049 MB RAM
+Serial: c645245f21a2814b
+OS:     bookworm
+  ✅ EEPROM settings verified correct.
+  ✅ Mothbox hardware: PRO  (by settings; i2c: ['0x20', '0x21', '0x22', '0x29', '0x40']; voltage sensor: ina219; light sensor: ltr-303)
+  ⚠️  ⚠️  Previous shutdown was NOT clean (unexpected crash, brownout, or power cut).
+
+============================================================
+  [ STARTUP -- Configuration ]
+============================================================
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+  •  Loaded settings: {'runtime': 55, 'photo_interval': 1, 'capture_mode': 'burst', 'burst_count': 8, 'burst_interval_s': 6.0, 'backup_interval': 5, 'hardware': 'pro', 'utc_off': 0, 'ssid': 'examplessid', 'wifipass': 'examplepass', 'manualTime': '2026-02-22 15:26:11', 'autoSystemTime': 'true', 'timezone': 'Australia/Sydney', 'autoname': 'true', 'name': 'customName', 'onlyflash': 0, 'bat_voltage': 11.1, 'bat_Wh': 142.0, 'bat_80perVolts': 12.0, 'bat_20perVolts': 10.5, 'epaper_mode': 'sparse', 'enable_gps': False, 'enable_wifi': False, 'weekday': '1;2;3;4;5;6;7', 'hour': '19;20;21;22;23;0;1;2;3;4;5', 'minute': '0', 'second': '1', 'newwifidetected': True}
+  •  Timezone set to: Australia/Sydney -- running TimezoneUpdater...
+TimezoneUpdater: Active TZ=Australia/Sydney, UTC offset=11.0
+
+  •  Time mode: AUTO (NTP)
+  ✅ Confirmed time: 2026-10-22 21:41:41   (RPi model 5)
+
+============================================================
+  [ STARTUP -- Identity ]
+============================================================
+  •  Auto-name enabled: true
+  ✅ Device name (auto): jumpChucla
+[pro] switches on: ['Active'] -> /var/lib/mothbox/state/switches.txt
+  •  Switches -- Active:1  Debug:0  C1:0  U1:0  HI:0
+  •  Schedule source: CSV settings
+
+============================================================
+  [ CONFIGURATION -- Scheduling ]
+============================================================
+  •  Schedule source: CSV settings
+  •  Capture mode: burst (burst_count=8, burst_interval=6.0s)
+  •  Backup interval: 5 min (read live by Backup_Files.py)
+  •  Hardware override in settings: pro
+  •  Cron expression : 0 19,20,21,22,23,0,1,2,3,4,5 * * 1,2,3,4,5,6,7
+  •  UTC offset      : 11.0
+[OK] RTC confirms wake alarm armed for 2026-10-22 22:00:00 (epoch 1792666800)
+  ✅ Next wakeup alarm set for: 2026-10-22 22:00:00
+
+============================================================
+  [ CONFIGURATION -- Mode ]
+============================================================
+  ✅ Mode determined: ACTIVE
+Mode is ACTIVE -- running headless (multi-user default)
+Mode is ACTIVE -- disabling wifi
+
+============================================================
+  [ CONFIGURATION -- WiFi Provisioning ]
+============================================================
+  •  WiFi provisioning check -- SSID from CSV: 'examplessid', new=False, mode=ACTIVE
+  •  No new WiFi credentials found -- skipping.
+
+============================================================
+  [ CONFIGURATION -- Camera ]
+============================================================
+[OK]   Camera detected via rpicam-hello (attempt 1, 12s into boot).
+
+============================================================
+  [ LAUNCH -- Media Health Check ]
+============================================================
+  ✅ [MEDIA] All storage media healthy (SD cushion & USB verified).
+  ✅ [Scheduler] Media health check OK: USB and SD verified.
+
+============================================================
+  [ LAUNCH -- Schedule Check ]
+============================================================
+  ✅ Within schedule window -- staying awake.
+
+============================================================
+  [ CONFIGURATION -- Sensors & Diagnostics ]
+============================================================
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-22 21:41:45
+Run label: Startup_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 11.552 V, Current: 0.028 A   [ina219]
+5v to pi: 5.3332
+cputemp: 32.55
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 0.00247 , Channels: CH0(V+IR)=1, CH1(IR)=3
+--end diagnostics------------------------------------
+
+============================================================
+  [ LAUNCH -- GPS ]
+============================================================
+  •  GPS disabled in settings (enable_gps=False) -- skipping.
+
+============================================================
+  [ LAUNCH -- Display ]
+============================================================
+Attract Lights Off
+  •  Quiescent delay (5s) for power rail and PMIC settling prior to ePaper update...
+  •  Updating ePaper display (if available)...
+Mothbox Name: jumpChucla
+Current Mothbox MODE:  ACTIVE
+detected device: Mothbox PRO   voltage sensor: ina219   Vin: 11.54 V   I: 0.034 A
+Voltage: 11.54V  →  61%
+Attract Lights Off
+
+
+============================================================
+  [ LAUNCH -- Final Mode ]
+============================================================
+  ✅ Mode is ACTIVE -- session running.
+Attract Lights On
+
+============================================================
+  [ LAUNCH -- Session Timer ]
+============================================================
+  •  Session aligned to next wake boundary: running for 13.8 min instead of 55 min.
+  •  Session will run for 13.8 minute(s) then shut down.
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+  •  Shutdown deadman armed (1800s) -- the box will power off even if this script hangs.
+
+============================================================
+  [ SHUTDOWN -- Graceful ]
+============================================================
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+  •  Cron expression: 0 19,20,21,22,23,0,1,2,3,4,5 * * 1,2,3,4,5,6,7
+[OK] RTC confirms wake alarm armed for 2026-10-22 22:00:00 (epoch 1792666800)
+  ✅ Next wakeup scheduled for: 2026-10-22 22:00:00
+
+============================================================
+  [ SHUTDOWN -- Final Backup ]
+============================================================
+  ✅ No TakePhoto.py running -- photo capture has stopped.
+----------------- Attract Off! -------------------
+Attract Lights Off
+  ✅ Attract lights off.
+  •  Running final backup (bypassing interval throttle)...
+Final end-of-session backup requested -- skipping interval throttle.
+----------------- STARTING BACKUP FILES-------------------
+Current time: 2026-10-22 21:56:01
+Desktop Total    Storage: 	125.270499328
+Desktop Available Storage: 	117.384708096
+~~~sorting disks~~~~~~
+External Drives (Ranked by Total Size - Descending):
+/media/sda1: total size 250.244366336 GB - available size 249.314082816 GB
+~~~sorted~~~~~~
+Internal storage threshold: 9.663676416
+More than 9GB remain so original backed up files are kept
+chosen Disk: /media/sda1
+total available 	250.244366336
+external available 	249.314082816
+[Backup] Total photos pending backup: 32 files (0.51 GB)
+[Backup] Batch complete: 32 photos moved to backup (511.1 MB transferred).
+Logs successfully copied to external backup folder: /media/sda1/logs_jumpChucla
+stuff worked out BACKUP COMPLETE
+end
+  ✅ Final backup complete in 3s.
+Attract Lights Off
+  •  Quiescent delay (3s) for power rail settling prior to shutdown ePaper update...
+  •  Updating ePaper display before shutdown (if available)...
+Mothbox Name: jumpChucla
+Current Mothbox MODE:  STANDBY
+detected device: Mothbox PRO   voltage sensor: ina219   Vin: 12.20 V   I: 0.021 A
+Voltage: 12.20V  →  88%
+Attract Lights Off
+
+  •  Shutting down in ~4 seconds...
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-22 21:56:19
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 12.208 V, Current: 0.020 A   [ina219]
+5v to pi: 5.35062
+cputemp: 52.9
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 0.00000 , Channels: CH0(V+IR)=0, CH1(IR)=1
+--end diagnostics------------------------------------
+[OK] RTC confirms wake alarm armed for 2026-10-22 22:00:00 (epoch 1792666800)
+  ✅ Final confirmed wakeup alarm armed for: 2026-10-22 22:00:00
+                                                                                                                                                                  
+╔══════════════════════════════════════════════════════════╗
+║       MOTHBOX SCHEDULER  —  STARTING             ║
+║  Boot time : 2026-10-24 14:26:47                          ║
+╚══════════════════════════════════════════════════════════╝
+
+============================================================
+  [ STARTUP -- Hardware ]
+============================================================
+Model:  Raspberry Pi 5 Model B Rev 1.1
+RAM:    4049 MB RAM
+Serial: c645245f21a2814b
+OS:     bookworm
+  ✅ EEPROM settings verified correct.
+  ✅ Mothbox hardware: PRO  (by settings; i2c: ['0x20', '0x21', '0x22', '0x29', '0x40']; voltage sensor: ina219; light sensor: ltr-303)
+  ⚠️  ⚠️  Previous shutdown was NOT clean (unexpected crash, brownout, or power cut).
+
+============================================================
+  [ STARTUP -- Configuration ]
+============================================================
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+  •  Loaded settings: {'runtime': 55, 'photo_interval': 1, 'capture_mode': 'burst', 'burst_count': 8, 'burst_interval_s': 6.0, 'backup_interval': 5, 'hardware': 'pro', 'utc_off': 0, 'ssid': 'examplessid', 'wifipass': 'examplepass', 'manualTime': '2026-02-22 15:26:11', 'autoSystemTime': 'true', 'timezone': 'Australia/Sydney', 'autoname': 'true', 'name': 'customName', 'onlyflash': 0, 'bat_voltage': 11.1, 'bat_Wh': 142.0, 'bat_80perVolts': 12.0, 'bat_20perVolts': 10.5, 'epaper_mode': 'sparse', 'enable_gps': False, 'enable_wifi': False, 'weekday': '1;2;3;4;5;6;7', 'hour': '19;20;21;22;23;0;1;2;3;4;5', 'minute': '0', 'second': '1', 'newwifidetected': True}
+  •  Timezone set to: Australia/Sydney -- running TimezoneUpdater...
+TimezoneUpdater: Active TZ=Australia/Sydney, UTC offset=11.0
+
+  •  Time mode: AUTO (NTP)
+  ✅ Confirmed time: 2026-10-24 14:26:49   (RPi model 5)
+
+============================================================
+  [ STARTUP -- Identity ]
+============================================================
+  •  Auto-name enabled: true
+  ✅ Device name (auto): jumpChucla
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             
+╔══════════════════════════════════════════════════════════╗
+║       MOTHBOX SCHEDULER  —  STARTING             ║
+║  Boot time : 2026-10-24 21:00:19                          ║
+╚══════════════════════════════════════════════════════════╝
+
+============================================================
+  [ STARTUP -- Hardware ]
+============================================================
+Model:  Raspberry Pi 5 Model B Rev 1.1
+RAM:    4049 MB RAM
+Serial: c645245f21a2814b
+OS:     bookworm
+  ✅ EEPROM settings verified correct.
+  ✅ Mothbox hardware: PRO  (by settings; i2c: ['0x20', '0x21', '0x22', '0x29', '0x40']; voltage sensor: ina219; light sensor: ltr-303)
+  ⚠️  ⚠️  Previous shutdown was NOT clean (unexpected crash, brownout, or power cut).
+
+============================================================
+  [ STARTUP -- Configuration ]
+============================================================
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+  •  Loaded settings: {'runtime': 55, 'photo_interval': 1, 'capture_mode': 'burst', 'burst_count': 8, 'burst_interval_s': 6.0, 'backup_interval': 5, 'hardware': 'pro', 'utc_off': 0, 'ssid': 'examplessid', 'wifipass': 'examplepass', 'manualTime': '2026-02-22 15:26:11', 'autoSystemTime': 'true', 'timezone': 'Australia/Sydney', 'autoname': 'true', 'name': 'customName', 'onlyflash': 0, 'bat_voltage': 11.1, 'bat_Wh': 142.0, 'bat_80perVolts': 12.0, 'bat_20perVolts': 10.5, 'epaper_mode': 'sparse', 'enable_gps': False, 'enable_wifi': False, 'weekday': '1;2;3;4;5;6;7', 'hour': '19;20;21;22;23;0;1;2;3;4;5', 'minute': '0', 'second': '1', 'newwifidetected': True}
+  •  Timezone set to: Australia/Sydney -- running TimezoneUpdater...
+TimezoneUpdater: Active TZ=Australia/Sydney, UTC offset=11.0
+
+  •  Time mode: AUTO (NTP)
+  ✅ Confirmed time: 2026-10-24 21:00:21   (RPi model 5)
+
+============================================================
+  [ STARTUP -- Identity ]
+============================================================
+  •  Auto-name enabled: true
+  ✅ Device name (auto): jumpChucla
+[pro] switches on: ['Active'] -> /var/lib/mothbox/state/switches.txt
+  •  Switches -- Active:1  Debug:0  C1:0  U1:0  HI:0
+  •  Schedule source: CSV settings
+
+============================================================
+  [ CONFIGURATION -- Scheduling ]
+============================================================
+  •  Schedule source: CSV settings
+  •  Capture mode: burst (burst_count=8, burst_interval=6.0s)
+  •  Backup interval: 5 min (read live by Backup_Files.py)
+  •  Hardware override in settings: pro
+  •  Cron expression : 0 19,20,21,22,23,0,1,2,3,4,5 * * 1,2,3,4,5,6,7
+  •  UTC offset      : 11.0
+[OK] RTC confirms wake alarm armed for 2026-10-24 22:00:00 (epoch 1792839600)
+  ✅ Next wakeup alarm set for: 2026-10-24 22:00:00
+
+============================================================
+  [ CONFIGURATION -- Mode ]
+============================================================
+  ✅ Mode determined: ACTIVE
+Mode is ACTIVE -- running headless (multi-user default)
+Mode is ACTIVE -- disabling wifi
+
+============================================================
+  [ CONFIGURATION -- WiFi Provisioning ]
+============================================================
+  •  WiFi provisioning check -- SSID from CSV: 'examplessid', new=False, mode=ACTIVE
+  •  No new WiFi credentials found -- skipping.
+
+============================================================
+  [ CONFIGURATION -- Camera ]
+============================================================
+[OK]   Camera detected via rpicam-hello (attempt 1, 11s into boot).
+
+============================================================
+  [ LAUNCH -- Media Health Check ]
+============================================================
+  ✅ [MEDIA] All storage media healthy (SD cushion & USB verified).
+  ✅ [Scheduler] Media health check OK: USB and SD verified.
+
+============================================================
+  [ LAUNCH -- Schedule Check ]
+============================================================
+  ✅ Within schedule window -- staying awake.
+
+============================================================
+  [ CONFIGURATION -- Sensors & Diagnostics ]
+============================================================
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-24 21:00:25
+Run label: Startup_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 11.568 V, Current: 0.032 A   [ina219]
+5v to pi: 5.32918
+cputemp: 28.7
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 0.03919 , Channels: CH0(V+IR)=9, CH1(IR)=12
+--end diagnostics------------------------------------
+
+============================================================
+  [ LAUNCH -- GPS ]
+============================================================
+  •  GPS disabled in settings (enable_gps=False) -- skipping.
+
+============================================================
+  [ LAUNCH -- Display ]
+============================================================
+Attract Lights Off
+  •  Quiescent delay (5s) for power rail and PMIC settling prior to ePaper update...
+  •  Updating ePaper display (if available)...
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             
+╔══════════════════════════════════════════════════════════╗
+║       MOTHBOX SCHEDULER  —  STARTING             ║
+║  Boot time : 2026-10-25 02:00:19                          ║
+╚══════════════════════════════════════════════════════════╝
+
+============================================================
+  [ STARTUP -- Hardware ]
+============================================================
+Model:  Raspberry Pi 5 Model B Rev 1.1
+RAM:    4049 MB RAM
+Serial: c645245f21a2814b
+OS:     bookworm
+  ✅ EEPROM settings verified correct.
+  ✅ Mothbox hardware: PRO  (by settings; i2c: ['0x20', '0x21', '0x22', '0x29', '0x40']; voltage sensor: ina219; light sensor: ltr-303)
+  ⚠️  ⚠️  Previous shutdown was NOT clean (unexpected crash, brownout, or power cut).
+
+============================================================
+  [ STARTUP -- Configuration ]
+============================================================
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+  •  Loaded settings: {'runtime': 55, 'photo_interval': 1, 'capture_mode': 'burst', 'burst_count': 8, 'burst_interval_s': 6.0, 'backup_interval': 5, 'hardware': 'pro', 'utc_off': 0, 'ssid': 'examplessid', 'wifipass': 'examplepass', 'manualTime': '2026-02-22 15:26:11', 'autoSystemTime': 'true', 'timezone': 'Australia/Sydney', 'autoname': 'true', 'name': 'customName', 'onlyflash': 0, 'bat_voltage': 11.1, 'bat_Wh': 142.0, 'bat_80perVolts': 12.0, 'bat_20perVolts': 10.5, 'epaper_mode': 'sparse', 'enable_gps': False, 'enable_wifi': False, 'weekday': '1;2;3;4;5;6;7', 'hour': '19;20;21;22;23;0;1;2;3;4;5', 'minute': '0', 'second': '1', 'newwifidetected': True}
+  •  Timezone set to: Australia/Sydney -- running TimezoneUpdater...
+TimezoneUpdater: Active TZ=Australia/Sydney, UTC offset=11.0
+
+  •  Time mode: AUTO (NTP)
+  ✅ Confirmed time: 2026-10-25 02:00:21   (RPi model 5)
+
+============================================================
+  [ STARTUP -- Identity ]
+============================================================
+  •  Auto-name enabled: true
+  ✅ Device name (auto): jumpChucla
+[pro] switches on: ['Active'] -> /var/lib/mothbox/state/switches.txt
+  •  Switches -- Active:1  Debug:0  C1:0  U1:0  HI:0
+  •  Schedule source: CSV settings
+
+============================================================
+  [ CONFIGURATION -- Scheduling ]
+============================================================
+  •  Schedule source: CSV settings
+  •  Capture mode: burst (burst_count=8, burst_interval=6.0s)
+  •  Backup interval: 5 min (read live by Backup_Files.py)
+  •  Hardware override in settings: pro
+  •  Cron expression : 0 19,20,21,22,23,0,1,2,3,4,5 * * 1,2,3,4,5,6,7
+  •  UTC offset      : 11.0
+[OK] RTC confirms wake alarm armed for 2026-10-25 03:00:00 (epoch 1792857600)
+  ✅ Next wakeup alarm set for: 2026-10-25 03:00:00
+
+============================================================
+  [ CONFIGURATION -- Mode ]
+============================================================
+  ✅ Mode determined: ACTIVE
+Mode is ACTIVE -- running headless (multi-user default)
+Mode is ACTIVE -- disabling wifi
+
+============================================================
+  [ CONFIGURATION -- WiFi Provisioning ]
+============================================================
+  •  WiFi provisioning check -- SSID from CSV: 'examplessid', new=False, mode=ACTIVE
+  •  No new WiFi credentials found -- skipping.
+
+============================================================
+  [ CONFIGURATION -- Camera ]
+============================================================
+[OK]   Camera detected via rpicam-hello (attempt 1, 11s into boot).
+
+============================================================
+  [ LAUNCH -- Media Health Check ]
+============================================================
+  ✅ [MEDIA] All storage media healthy (SD cushion & USB verified).
+  ✅ [Scheduler] Media health check OK: USB and SD verified.
+
+============================================================
+  [ LAUNCH -- Schedule Check ]
+============================================================
+  ✅ Within schedule window -- staying awake.
+
+============================================================
+  [ CONFIGURATION -- Sensors & Diagnostics ]
+============================================================
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-25 02:00:25
+Run label: Startup_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 11.524 V, Current: 0.029 A   [ina219]
+5v to pi: 5.32784
+cputemp: 24.3
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 0.07855 , Channels: CH0(V+IR)=17, CH1(IR)=0
+--end diagnostics------------------------------------
+
+============================================================
+  [ LAUNCH -- GPS ]
+============================================================
+  •  GPS disabled in settings (enable_gps=False) -- skipping.
+
+============================================================
+  [ LAUNCH -- Display ]
+============================================================
+  •  ePaper sparse mode: deep-night boot blackout active (02:00 in 22:00-05:00) -- skipping display refresh.
+  •  Skipping ePaper display update (epaper_mode=sparse in mode=ACTIVE).
+
+============================================================
+  [ LAUNCH -- Final Mode ]
+============================================================
+  ✅ Mode is ACTIVE -- session running.
+Attract Lights On
+
+============================================================
+  [ LAUNCH -- Session Timer ]
+============================================================
+  •  Session will run for 55.0 minute(s) then shut down.
+
+╔══════════════════════════════════════════════════════════╗
+║       MOTHBOX SCHEDULER  —  STARTING             ║
+║  Boot time : 2026-10-27 03:10:25                          ║
+╚══════════════════════════════════════════════════════════╝
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+[OK] RTC confirms wake alarm armed for 2026-10-27 04:00:00 (epoch 1793034000)
+  ✅ [EARLY_BOOT] Provisional fail-safe RTC wakeup armed for: 2026-10-27 04:00:00
+
+============================================================
+  [ STARTUP -- Hardware ]
+============================================================
+Model:  Raspberry Pi 5 Model B Rev 1.1
+RAM:    4049 MB RAM
+Serial: c645245f21a2814b
+OS:     bookworm
+  ✅ EEPROM settings verified correct.
+  ✅ Mothbox hardware: PRO  (by settings; i2c: ['0x20', '0x21', '0x22', '0x29', '0x40']; voltage sensor: ina219; light sensor: ltr-303)
+
+============================================================
+  [ STARTUP -- Configuration ]
+============================================================
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+  •  Loaded settings: {'runtime': 55, 'photo_interval': 1, 'capture_mode': 'burst', 'burst_count': 8, 'burst_interval_s': 6.0, 'backup_interval': 5, 'hardware': 'pro', 'utc_off': 0, 'ssid': 'examplessid', 'wifipass': 'examplepass', 'manualTime': '2026-02-22 15:26:11', 'autoSystemTime': 'true', 'timezone': 'Australia/Sydney', 'autoname': 'true', 'name': 'customName', 'onlyflash': 0, 'bat_voltage': 11.1, 'bat_Wh': 142.0, 'bat_80perVolts': 12.0, 'bat_20perVolts': 10.5, 'epaper_mode': 'sparse', 'enable_gps': False, 'enable_wifi': False, 'weekday': '1;2;3;4;5;6;7', 'hour': '19;20;21;22;23;0;1;2;3;4;5', 'minute': '0', 'second': '1', 'newwifidetected': True}
+  •  Timezone set to: Australia/Sydney -- running TimezoneUpdater...
+TimezoneUpdater: Active TZ=Australia/Sydney, UTC offset=11.0
+
+  •  Time mode: AUTO (NTP)
+  ✅ Confirmed time: 2026-10-27 03:10:27   (RPi model 5)
+
+============================================================
+  [ STARTUP -- Identity ]
+============================================================
+  •  Auto-name enabled: true
+  ✅ Device name (auto): jumpChucla
+[pro] switches on: ['Active'] -> /var/lib/mothbox/state/switches.txt
+  •  Switches -- Active:1  Debug:0  C1:0  U1:0  HI:0
+  •  Schedule source: CSV settings
+
+============================================================
+  [ CONFIGURATION -- Scheduling ]
+============================================================
+  •  Schedule source: CSV settings
+  •  Capture mode: burst (burst_count=8, burst_interval=6.0s)
+  •  Backup interval: 5 min (read live by Backup_Files.py)
+  •  Hardware override in settings: pro
+  •  Cron expression : 0 19,20,21,22,23,0,1,2,3,4,5 * * 1,2,3,4,5,6,7
+  •  UTC offset      : 11.0
+[OK] RTC confirms wake alarm armed for 2026-10-27 04:00:00 (epoch 1793034000)
+  ✅ Next wakeup alarm set for: 2026-10-27 04:00:00
+
+============================================================
+  [ CONFIGURATION -- Mode ]
+============================================================
+  ✅ Mode determined: ACTIVE
+Mode is ACTIVE -- running headless (multi-user default)
+Mode is ACTIVE -- disabling wifi
+
+============================================================
+  [ CONFIGURATION -- WiFi Provisioning ]
+============================================================
+  •  WiFi provisioning check -- SSID from CSV: 'examplessid', new=False, mode=ACTIVE
+  •  No new WiFi credentials found -- skipping.
+
+============================================================
+  [ CONFIGURATION -- Camera ]
+============================================================
+[OK]   Camera detected via rpicam-hello (attempt 1, 11s into boot).
+
+============================================================
+  [ LAUNCH -- Media Health Check ]
+============================================================
+  ✅ [MEDIA] All storage media healthy (SD cushion & USB verified).
+  ✅ [Scheduler] Media health check OK: USB and SD verified.
+
+============================================================
+  [ LAUNCH -- Schedule Check ]
+============================================================
+  ✅ Within schedule window -- staying awake.
+
+============================================================
+  [ CONFIGURATION -- Sensors & Diagnostics ]
+============================================================
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-27 03:10:31
+Run label: Startup_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 12.188 V, Current: 0.026 A   [ina219]
+5v to pi: 5.31578
+throttled: 0x0  (nothing since boot)
+cputemp: 15.5
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 0.00000 , Channels: CH0(V+IR)=0, CH1(IR)=1
+--end diagnostics------------------------------------
+
+============================================================
+  [ LAUNCH -- GPS ]
+============================================================
+  •  GPS disabled in settings (enable_gps=False) -- skipping.
+
+============================================================
+  [ LAUNCH -- Display ]
+============================================================
+  •  ePaper sparse mode: deep-night boot blackout active (03:10 in 22:00-05:00) -- skipping display refresh.
+  •  Skipping ePaper display update (epaper_mode=sparse in mode=ACTIVE).
+
+============================================================
+  [ LAUNCH -- Final Mode ]
+============================================================
+  ✅ Mode is ACTIVE -- session running.
+Attract Lights On
+
+============================================================
+  [ LAUNCH -- Session Timer ]
+============================================================
+  •  Session aligned to next wake boundary: running for 45.4 min instead of 55 min.
+  •  Session will run for 45.4 minute(s) then shut down.
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+  •  Shutdown deadman armed (1800s) -- the box will power off even if this script hangs.
+
+============================================================
+  [ SHUTDOWN -- Graceful ]
+============================================================
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+  •  Cron expression: 0 19,20,21,22,23,0,1,2,3,4,5 * * 1,2,3,4,5,6,7
+[OK] RTC confirms wake alarm armed for 2026-10-27 04:00:00 (epoch 1793034000)
+  ✅ Next wakeup scheduled for: 2026-10-27 04:00:00
+
+============================================================
+  [ SHUTDOWN -- Final Backup ]
+============================================================
+  ✅ No TakePhoto.py running -- photo capture has stopped.
+----------------- Attract Off! -------------------
+Attract Lights Off
+  ✅ Attract lights off.
+  •  Running final backup (bypassing interval throttle)...
+Final end-of-session backup requested -- skipping interval throttle.
+----------------- STARTING BACKUP FILES-------------------
+Current time: 2026-10-27 03:56:06
+Desktop Total    Storage: 	125.270499328
+Desktop Available Storage: 	114.070761472
+~~~sorting disks~~~~~~
+External Drives (Ranked by Total Size - Descending):
+/media/sda1: total size 250.24331776 GB - available size 249.715458048 GB
+~~~sorted~~~~~~
+Internal storage threshold: 9.663676416
+More than 9GB remain so original backed up files are kept
+chosen Disk: /media/sda1
+total available 	250.24331776
+external available 	249.715458048
+[Backup] Total photos pending backup: 357 files (2.76 GB)
+[Backup] Batch complete: 357 photos moved to backup (2760.7 MB transferred).
+Logs successfully copied to external backup folder: /media/sda1/logs_jumpChucla
+stuff worked out BACKUP COMPLETE
+end
+  ✅ Final backup complete in 49s.
+  •  ePaper sparse mode: deep-night shutdown blackout active (03:56 in 22:00-05:00) -- skipping display refresh.
+  •  Skipping ePaper display update before shutdown (epaper_mode=sparse).
+  •  Shutting down in ~4 seconds...
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-27 03:56:57
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 12.000 V, Current: 0.026 A   [ina219]
+5v to pi: 5.35196
+throttled: 0x50000  (since boot: under-voltage, throttled)
+cputemp: 47.4
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 0.00000 , Channels: CH0(V+IR)=0, CH1(IR)=0
+--end diagnostics------------------------------------
+[OK] RTC confirms wake alarm armed for 2026-10-27 04:00:00 (epoch 1793034000)
+  ✅ Final confirmed wakeup alarm armed for: 2026-10-27 04:00:00
+
+╔══════════════════════════════════════════════════════════╗
+║       MOTHBOX SCHEDULER  —  STARTING             ║
+║  Boot time : 2026-10-27 04:00:19                          ║
+╚══════════════════════════════════════════════════════════╝
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+[OK] RTC confirms wake alarm armed for 2026-10-27 05:00:00 (epoch 1793037600)
+  ✅ [EARLY_BOOT] Provisional fail-safe RTC wakeup armed for: 2026-10-27 05:00:00
+
+============================================================
+  [ STARTUP -- Hardware ]
+============================================================
+Model:  Raspberry Pi 5 Model B Rev 1.1
+RAM:    4049 MB RAM
+Serial: c645245f21a2814b
+OS:     bookworm
+  ✅ EEPROM settings verified correct.
+  ✅ Mothbox hardware: PRO  (by settings; i2c: ['0x20', '0x21', '0x22', '0x29', '0x40']; voltage sensor: ina219; light sensor: ltr-303)
+
+============================================================
+  [ STARTUP -- Configuration ]
+============================================================
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+  •  Loaded settings: {'runtime': 55, 'photo_interval': 1, 'capture_mode': 'burst', 'burst_count': 8, 'burst_interval_s': 6.0, 'backup_interval': 5, 'hardware': 'pro', 'utc_off': 0, 'ssid': 'examplessid', 'wifipass': 'examplepass', 'manualTime': '2026-02-22 15:26:11', 'autoSystemTime': 'true', 'timezone': 'Australia/Sydney', 'autoname': 'true', 'name': 'customName', 'onlyflash': 0, 'bat_voltage': 11.1, 'bat_Wh': 142.0, 'bat_80perVolts': 12.0, 'bat_20perVolts': 10.5, 'epaper_mode': 'sparse', 'enable_gps': False, 'enable_wifi': False, 'weekday': '1;2;3;4;5;6;7', 'hour': '19;20;21;22;23;0;1;2;3;4;5', 'minute': '0', 'second': '1', 'newwifidetected': True}
+  •  Timezone set to: Australia/Sydney -- running TimezoneUpdater...
+TimezoneUpdater: Active TZ=Australia/Sydney, UTC offset=11.0
+
+  •  Time mode: AUTO (NTP)
+  ✅ Confirmed time: 2026-10-27 04:00:21   (RPi model 5)
+
+============================================================
+  [ STARTUP -- Identity ]
+============================================================
+  •  Auto-name enabled: true
+  ✅ Device name (auto): jumpChucla
+[pro] switches on: ['Active'] -> /var/lib/mothbox/state/switches.txt
+  •  Switches -- Active:1  Debug:0  C1:0  U1:0  HI:0
+  •  Schedule source: CSV settings
+
+============================================================
+  [ CONFIGURATION -- Scheduling ]
+============================================================
+  •  Schedule source: CSV settings
+  •  Capture mode: burst (burst_count=8, burst_interval=6.0s)
+  •  Backup interval: 5 min (read live by Backup_Files.py)
+  •  Hardware override in settings: pro
+  •  Cron expression : 0 19,20,21,22,23,0,1,2,3,4,5 * * 1,2,3,4,5,6,7
+  •  UTC offset      : 11.0
+[OK] RTC confirms wake alarm armed for 2026-10-27 05:00:00 (epoch 1793037600)
+  ✅ Next wakeup alarm set for: 2026-10-27 05:00:00
+
+============================================================
+  [ CONFIGURATION -- Mode ]
+============================================================
+  ✅ Mode determined: ACTIVE
+Mode is ACTIVE -- running headless (multi-user default)
+Mode is ACTIVE -- disabling wifi
+
+============================================================
+  [ CONFIGURATION -- WiFi Provisioning ]
+============================================================
+  •  WiFi provisioning check -- SSID from CSV: 'examplessid', new=False, mode=ACTIVE
+  •  No new WiFi credentials found -- skipping.
+
+============================================================
+  [ CONFIGURATION -- Camera ]
+============================================================
+[OK]   Camera detected via rpicam-hello (attempt 1, 11s into boot).
+
+============================================================
+  [ LAUNCH -- Media Health Check ]
+============================================================
+  ✅ [MEDIA] All storage media healthy (SD cushion & USB verified).
+  ✅ [Scheduler] Media health check OK: USB and SD verified.
+
+============================================================
+  [ LAUNCH -- Schedule Check ]
+============================================================
+  ✅ Within schedule window -- staying awake.
+
+============================================================
+  [ CONFIGURATION -- Sensors & Diagnostics ]
+============================================================
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-27 04:00:25
+Run label: Startup_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 11.956 V, Current: 0.031 A   [ina219]
+5v to pi: 5.32918
+throttled: 0x0  (nothing since boot)
+cputemp: 37.5
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 0.00000 , Channels: CH0(V+IR)=0, CH1(IR)=0
+--end diagnostics------------------------------------
+
+============================================================
+  [ LAUNCH -- GPS ]
+============================================================
+  •  GPS disabled in settings (enable_gps=False) -- skipping.
+
+============================================================
+  [ LAUNCH -- Display ]
+============================================================
+  •  ePaper sparse mode: deep-night boot blackout active (04:00 in 22:00-05:00) -- skipping display refresh.
+  •  Skipping ePaper display update (epaper_mode=sparse in mode=ACTIVE).
+
+============================================================
+  [ LAUNCH -- Final Mode ]
+============================================================
+  ✅ Mode is ACTIVE -- session running.
+Attract Lights On
+
+============================================================
+  [ LAUNCH -- Session Timer ]
+============================================================
+  •  Session will run for 55.0 minute(s) then shut down.
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+  •  Shutdown deadman armed (1800s) -- the box will power off even if this script hangs.
+
+============================================================
+  [ SHUTDOWN -- Graceful ]
+============================================================
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+  •  Cron expression: 0 19,20,21,22,23,0,1,2,3,4,5 * * 1,2,3,4,5,6,7
+[OK] RTC confirms wake alarm armed for 2026-10-27 05:00:00 (epoch 1793037600)
+  ✅ Next wakeup scheduled for: 2026-10-27 05:00:00
+
+============================================================
+  [ SHUTDOWN -- Final Backup ]
+============================================================
+  ✅ No TakePhoto.py running -- photo capture has stopped.
+----------------- Attract Off! -------------------
+Attract Lights Off
+  ✅ Attract lights off.
+  •  Running final backup (bypassing interval throttle)...
+Final end-of-session backup requested -- skipping interval throttle.
+----------------- STARTING BACKUP FILES-------------------
+Current time: 2026-10-27 04:55:54
+Desktop Total    Storage: 	125.270499328
+Desktop Available Storage: 	112.057196544
+~~~sorting disks~~~~~~
+External Drives (Ranked by Total Size - Descending):
+/media/sda1: total size 250.24331776 GB - available size 246.94718464 GB
+~~~sorted~~~~~~
+Internal storage threshold: 9.663676416
+More than 9GB remain so original backed up files are kept
+chosen Disk: /media/sda1
+total available 	250.24331776
+external available 	246.94718464
+[Backup] Total photos pending backup: 400 files (2.01 GB)
+[Backup] Batch complete: 400 photos moved to backup (2012.1 MB transferred).
+Logs successfully copied to external backup folder: /media/sda1/logs_jumpChucla
+stuff worked out BACKUP COMPLETE
+end
+  ✅ Final backup complete in 30s.
+  •  ePaper sparse mode: deep-night shutdown blackout active (04:56 in 22:00-05:00) -- skipping display refresh.
+  •  Skipping ePaper display update before shutdown (epaper_mode=sparse).
+  •  Shutting down in ~4 seconds...
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-27 04:56:25
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 11.996 V, Current: 0.026 A   [ina219]
+5v to pi: 5.353299
+throttled: 0x0  (nothing since boot)
+cputemp: 51.8
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 0.00000 , Channels: CH0(V+IR)=0, CH1(IR)=1
+--end diagnostics------------------------------------
+[OK] RTC confirms wake alarm armed for 2026-10-27 05:00:00 (epoch 1793037600)
+  ✅ Final confirmed wakeup alarm armed for: 2026-10-27 05:00:00
+
+╔══════════════════════════════════════════════════════════╗
+║       MOTHBOX SCHEDULER  —  STARTING             ║
+║  Boot time : 2026-10-27 05:00:19                          ║
+╚══════════════════════════════════════════════════════════╝
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+[OK] RTC confirms wake alarm armed for 2026-10-27 19:00:00 (epoch 1793088000)
+  ✅ [EARLY_BOOT] Provisional fail-safe RTC wakeup armed for: 2026-10-27 19:00:00
+
+============================================================
+  [ STARTUP -- Hardware ]
+============================================================
+Model:  Raspberry Pi 5 Model B Rev 1.1
+RAM:    4049 MB RAM
+Serial: c645245f21a2814b
+OS:     bookworm
+  ✅ EEPROM settings verified correct.
+  ✅ Mothbox hardware: PRO  (by settings; i2c: ['0x20', '0x21', '0x22', '0x29', '0x40']; voltage sensor: ina219; light sensor: ltr-303)
+
+============================================================
+  [ STARTUP -- Configuration ]
+============================================================
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+  •  Loaded settings: {'runtime': 55, 'photo_interval': 1, 'capture_mode': 'burst', 'burst_count': 8, 'burst_interval_s': 6.0, 'backup_interval': 5, 'hardware': 'pro', 'utc_off': 0, 'ssid': 'examplessid', 'wifipass': 'examplepass', 'manualTime': '2026-02-22 15:26:11', 'autoSystemTime': 'true', 'timezone': 'Australia/Sydney', 'autoname': 'true', 'name': 'customName', 'onlyflash': 0, 'bat_voltage': 11.1, 'bat_Wh': 142.0, 'bat_80perVolts': 12.0, 'bat_20perVolts': 10.5, 'epaper_mode': 'sparse', 'enable_gps': False, 'enable_wifi': False, 'weekday': '1;2;3;4;5;6;7', 'hour': '19;20;21;22;23;0;1;2;3;4;5', 'minute': '0', 'second': '1', 'newwifidetected': True}
+  •  Timezone set to: Australia/Sydney -- running TimezoneUpdater...
+TimezoneUpdater: Active TZ=Australia/Sydney, UTC offset=11.0
+
+  •  Time mode: AUTO (NTP)
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                
+╔══════════════════════════════════════════════════════════╗
+║       MOTHBOX SCHEDULER  —  STARTING             ║
+║  Boot time : 2026-10-27 20:00:19                          ║
+╚══════════════════════════════════════════════════════════╝
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+[OK] RTC confirms wake alarm armed for 2026-10-27 21:00:00 (epoch 1793095200)
+  ✅ [EARLY_BOOT] Provisional fail-safe RTC wakeup armed for: 2026-10-27 21:00:00
+
+============================================================
+  [ STARTUP -- Hardware ]
+============================================================
+Model:  Raspberry Pi 5 Model B Rev 1.1
+RAM:    4049 MB RAM
+Serial: c645245f21a2814b
+OS:     bookworm
+  ✅ EEPROM settings verified correct.
+  ✅ Mothbox hardware: PRO  (by settings; i2c: ['0x20', '0x21', '0x22', '0x29', '0x40']; voltage sensor: ina219; light sensor: ltr-303)
+  ⚠️  ⚠️  Previous shutdown was NOT clean (unclean crash count: 2).
+
+============================================================
+  [ STARTUP -- Configuration ]
+============================================================
+[i] Reading settings with encoding: utf-8-sig
+weekday1;2;3;4;5;6;7
+hour19;20;21;22;23;0;1;2;3;4;5
+minute0
+second1
+  •  Loaded settings: {'runtime': 55, 'photo_interval': 1, 'capture_mode': 'burst', 'burst_count': 8, 'burst_interval_s': 6.0, 'backup_interval': 5, 'hardware': 'pro', 'utc_off': 0, 'ssid': 'examplessid', 'wifipass': 'examplepass', 'manualTime': '2026-02-22 15:26:11', 'autoSystemTime': 'true', 'timezone': 'Australia/Sydney', 'autoname': 'true', 'name': 'customName', 'onlyflash': 0, 'bat_voltage': 11.1, 'bat_Wh': 142.0, 'bat_80perVolts': 12.0, 'bat_20perVolts': 10.5, 'epaper_mode': 'sparse', 'enable_gps': False, 'enable_wifi': False, 'weekday': '1;2;3;4;5;6;7', 'hour': '19;20;21;22;23;0;1;2;3;4;5', 'minute': '0', 'second': '1', 'newwifidetected': True}
+  •  Timezone set to: Australia/Sydney -- running TimezoneUpdater...
+TimezoneUpdater: Active TZ=Australia/Sydney, UTC offset=11.0
+
+  •  Time mode: AUTO (NTP)
+  ✅ Confirmed time: 2026-10-27 20:00:21   (RPi model 5)
+
+============================================================
+  [ STARTUP -- Identity ]
+============================================================
+  •  Auto-name enabled: true
+  ✅ Device name (auto): jumpChucla
+[pro] switches on: ['Active'] -> /var/lib/mothbox/state/switches.txt
+  •  Switches -- Active:1  Debug:0  C1:0  U1:0  HI:0
+  •  Schedule source: CSV settings
+
+============================================================
+  [ CONFIGURATION -- Scheduling ]
+============================================================
+  •  Schedule source: CSV settings
+  •  Capture mode: burst (burst_count=8, burst_interval=6.0s)
+  •  Backup interval: 5 min (read live by Backup_Files.py)
+  •  Hardware override in settings: pro
+  •  Cron expression : 0 19,20,21,22,23,0,1,2,3,4,5 * * 1,2,3,4,5,6,7
+  •  UTC offset      : 11.0
+[OK] RTC confirms wake alarm armed for 2026-10-27 21:00:00 (epoch 1793095200)
+  ✅ Next wakeup alarm set for: 2026-10-27 21:00:00
+
+============================================================
+  [ CONFIGURATION -- Mode ]
+============================================================
+  ✅ Mode determined: ACTIVE
+Mode is ACTIVE -- running headless (multi-user default)
+Mode is ACTIVE -- disabling wifi
+
+============================================================
+  [ CONFIGURATION -- WiFi Provisioning ]
+============================================================
+  •  WiFi provisioning check -- SSID from CSV: 'examplessid', new=False, mode=ACTIVE
+  •  No new WiFi credentials found -- skipping.
+
+============================================================
+  [ CONFIGURATION -- Camera ]
+============================================================
+[OK]   Camera detected via rpicam-hello (attempt 1, 11s into boot).
+
+============================================================
+  [ LAUNCH -- Media Health Check ]
+============================================================
+  ✅ [MEDIA] All storage media healthy (SD cushion & USB verified).
+  ✅ [Scheduler] Media health check OK: USB and SD verified.
+
+============================================================
+  [ LAUNCH -- Schedule Check ]
+============================================================
+  ✅ Within schedule window -- staying awake.
+
+============================================================
+  [ CONFIGURATION -- Sensors & Diagnostics ]
+============================================================
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-27 20:00:25
+Run label: Startup_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 12.008 V, Current: 0.028 A   [ina219]
+5v to pi: 5.3265
+throttled: 0x0  (nothing since boot)
+cputemp: 24.3
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 0.00000 , Channels: CH0(V+IR)=0, CH1(IR)=0
+--end diagnostics------------------------------------
+
+============================================================
+  [ LAUNCH -- GPS ]
+============================================================
+  •  GPS disabled in settings (enable_gps=False) -- skipping.
+
+============================================================
+  [ LAUNCH -- Display ]
+============================================================
+Attract Lights Off
+  •  Quiescent delay (5s) for power rail and PMIC settling prior to ePaper update...
+  •  Updating ePaper display (if available)...

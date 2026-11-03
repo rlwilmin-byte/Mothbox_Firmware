@@ -1,0 +1,249 @@
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-22 21:56:17
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 11.416 V, Current: 0.023 A   [ina219]
+5v to pi: 5.33186
+cputemp: 48.5
+Temperature: 23.250 °C
+Using sensor: LTR-303
+Lux: 0.01212 , Channels: CH0(V+IR)=2, CH1(IR)=1
+--end diagnostics------------------------------------
+
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-23 00:56:04
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 11.092 V, Current: 0.040 A   [ina219]
+5v to pi: 5.33052
+cputemp: 63.9
+Temperature: unavailable
+No ambient light sensor found - continuing without light data.
+--end diagnostics------------------------------------
+
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-23 02:55:59
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 11.080 V, Current: 0.029 A   [ina219]
+5v to pi: 5.31578
+cputemp: 62.8
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 0.01848 , Channels: CH0(V+IR)=4, CH1(IR)=0
+--end diagnostics------------------------------------
+
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-23 03:56:00
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 10.820 V, Current: 0.044 A   [ina219]
+5v to pi: 5.29434
+cputemp: 65.55
+Temperature: 31.062 °C
+Using sensor: LTR-303
+Lux: 0.00000 , Channels: CH0(V+IR)=0, CH1(IR)=0
+--end diagnostics------------------------------------
+
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-23 04:56:02
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 10.792 V, Current: 0.035 A   [ina219]
+5v to pi: 5.32784
+cputemp: 67.75
+Temperature: 31.625 °C
+ Error running /home/pi/Desktop/Mothbox/scripts/readLightSensor.py: Traceback (most recent call last):
+  File "/home/pi/Desktop/Mothbox/scripts/readLightSensor.py", line 123, in <module>
+    lux, ch0, ch1 = sensor.read_lux()
+                    ^^^^^^^^^^^^^^^^^
+  File "/home/pi/Desktop/Mothbox/scripts/ltr303.py", line 131, in read_lux
+    ch0, ch1 = self.read_raw()
+               ^^^^^^^^^^^^^^^
+  File "/home/pi/Desktop/Mothbox/scripts/ltr303.py", line 97, in read_raw
+    lsb1 = self.bus.read_byte_data(self.I2C_ADDR, self.REG_DATA_CHAN1)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3/dist-packages/smbus2/smbus2.py", line 433, in read_byte_data
+    ioctl(self.fd, I2C_SMBUS, msg)
+OSError: [Errno 121] Remote I/O error
+--end diagnostics------------------------------------
+
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-23 05:56:14
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 10.704 V, Current: 0.036 A   [ina219]
+5v to pi: 5.32918
+cputemp: 63.35
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 1.26415 , Channels: CH0(V+IR)=585, CH1(IR)=1171
+--end diagnostics------------------------------------
+
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-24 19:56:10
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 11.472 V, Current: 0.022 A   [ina219]
+5v to pi: 5.3466
+cputemp: 72.15
+Temperature: 39.062 °C
+Using sensor: LTR-303
+Lux: 0.27106 , Channels: CH0(V+IR)=49, CH1(IR)=54
+--end diagnostics------------------------------------
+
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-24 20:56:11
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 11.192 V, Current: 0.034 A   [ina219]
+5v to pi: 5.3399
+cputemp: 70.5
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 0.01210 , Channels: CH0(V+IR)=2, CH1(IR)=2
+--end diagnostics------------------------------------
+
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-24 21:56:09
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 11.092 V, Current: 0.031 A   [ina219]
+5v to pi: 5.34794
+cputemp: 68.85
+Temperature: 35.062 °C
+Using sensor: LTR-303
+Lux: 0.05350 , Channels: CH0(V+IR)=8, CH1(IR)=7
+--end diagnostics------------------------------------
+
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-24 22:56:09
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-10', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-1']
+Vin Voltage: 11.068 V, Current: 0.020 A   [ina219]
+5v to pi: 5.34794
+cputemp: 65.55
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 0.01815 , Channels: CH0(V+IR)=3, CH1(IR)=3
+--end diagnostics------------------------------------
+
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-24 23:56:09
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 10.936 V, Current: 0.025 A   [ina219]
+5v to pi: 5.35732
+cputemp: 67.2
+Temperature: 33.812 °C
+Using sensor: LTR-303
+Lux: 0.00000 , Channels: CH0(V+IR)=2, CH1(IR)=12
+--end diagnostics------------------------------------
+
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-27 02:56:01
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 23.844 V, Current: 0.019 A   [ina219]
+5v to pi: 5.3198
+throttled: 0x0  (nothing since boot)
+cputemp: 44.1
+Temperature: unavailable
+ Error running /home/pi/Desktop/Mothbox/scripts/readLightSensor.py: Traceback (most recent call last):
+  File "/home/pi/Desktop/Mothbox/scripts/readLightSensor.py", line 123, in <module>
+    lux, ch0, ch1 = sensor.read_lux()
+                    ^^^^^^^^^^^^^^^^^
+  File "/home/pi/Desktop/Mothbox/scripts/ltr303.py", line 131, in read_lux
+    ch0, ch1 = self.read_raw()
+               ^^^^^^^^^^^^^^^
+  File "/home/pi/Desktop/Mothbox/scripts/ltr303.py", line 97, in read_raw
+    lsb1 = self.bus.read_byte_data(self.I2C_ADDR, self.REG_DATA_CHAN1)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3/dist-packages/smbus2/smbus2.py", line 433, in read_byte_data
+    ioctl(self.fd, I2C_SMBUS, msg)
+OSError: [Errno 121] Remote I/O error
+--end diagnostics------------------------------------
+
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-27 03:55:56
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 23.904 V, Current: 0.014 A   [ina219]
+5v to pi: 5.34928
+throttled: 0x0  (nothing since boot)
+cputemp: 53.45
+Temperature: 30.562 °C
+Using sensor: LTR-303
+Lux: 0.00000 , Channels: CH0(V+IR)=0, CH1(IR)=0
+--end diagnostics------------------------------------
+
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-27 04:55:55
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 23.900 V, Current: 0.013 A   [ina219]
+5v to pi: 5.34928
+throttled: 0x0  (nothing since boot)
+cputemp: 53.45
+Temperature: unavailable
+Using sensor: LTR-303
+Lux: 0.00000 , Channels: CH0(V+IR)=0, CH1(IR)=0
+--end diagnostics------------------------------------
+
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-27 05:56:09
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 23.888 V, Current: 0.013 A   [ina219]
+5v to pi: 5.34928
+throttled: 0x0  (nothing since boot)
+cputemp: 52.9
+Temperature: 30.375 °C
+Using sensor: LTR-303
+Lux: 0.00000 , Channels: CH0(V+IR)=0, CH1(IR)=0
+--end diagnostics------------------------------------
+
+----------------- Mothbox Diagnostics!-------------------
+Current time: 2026-10-27 19:56:10
+Run label: Shutdown_Check
+
+Hardware: pro  (detected by settings; i2c 0x20,0x21,0x22,0x29,0x40; voltage sensor ina219)
+I2C buses: ['/dev/i2c-6', '/dev/i2c-14', '/dev/i2c-13', '/dev/i2c-10', '/dev/i2c-1']
+Vin Voltage: 23.916 V, Current: 0.014 A   [ina219]
+5v to pi: 5.34794
+throttled: 0x0  (nothing since boot)
+cputemp: 58.4
+Temperature: unavailable
+No ambient light sensor found - continuing without light data.
+--end diagnostics------------------------------------
+

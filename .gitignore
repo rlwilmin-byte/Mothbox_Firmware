@@ -5,9 +5,14 @@
 __pycache__/
 *.pyc
 
-# Local session logs
-logs/
-*.log
+# Local session logs (top-level and module level)
+/logs/
+/Mothbox_Unified/logs/
 
-# Raw SD card extraction dumps
+# General logs except archived forensics
+*.log
+!forensics/**
+
+# Raw SD card extraction dumps & binary OS journals
 forensics/sd*/
+**/journal/
