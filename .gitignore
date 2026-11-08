@@ -13,6 +13,9 @@ __pycache__/
 *.log
 !forensics/**
 
-# Raw SD card extraction dumps & binary OS journals
+# Raw SD card extraction dumps, media samples & binary OS journals
 forensics/sd*/
 **/journal/
+forensics/**/samples/
+forensics/**/*.jpg
+forensics/**/*.png
