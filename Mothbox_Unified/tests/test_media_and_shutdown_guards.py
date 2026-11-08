@@ -288,6 +288,19 @@ class TestMediaAndShutdownGuards(unittest.TestCase):
             self.assertTrue(warning_file.exists())
             self.assertEqual(self.sched_scope["read_control"]("media_warning"), "NO USB DRIVE")
 
+    def test_check_media_health_sd_only_no_warning(self):
+        """In SD-only mode (backup_interval=0), missing USB drive is expected and does not warn."""
+        check_media_health = self.sched_scope["check_media_health"]
+        warning_file = self.control_root / "media_warning.txt"
+
+        self.sched_scope["psutil"].disk_partitions.return_value = []
+        with patch("shutil.disk_usage", return_value=MagicMock(free=15 * 1024**3, total=30 * 1024**3)), \
+             patch("Backup_Files.get_backup_interval", return_value=0), \
+             patch("time.sleep"):
+            warning = check_media_health(mounts_file=str(self.mounts_file))
+            self.assertIsNone(warning)
+            self.assertFalse(warning_file.exists())
+
     def test_check_media_health_remount_ro_success(self):
         """Read-only USB partition must be self-healed via remount rw."""
         check_media_health = self.sched_scope["check_media_health"]

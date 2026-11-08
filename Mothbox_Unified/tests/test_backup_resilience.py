@@ -131,6 +131,42 @@ class TestBackupResilience(unittest.TestCase):
             # Re-importing or accessing Backup_Files functions should not raise SystemExit
             self.assertTrue(callable(Backup_Files.reclaim_orphaned_rec_files))
 
+    def test_find_all_external_storages_discovery(self):
+        """Verifies psutil discovery catches /media/pi/*, /media/sda1, /mnt/* and ignores mmcblk."""
+        import unittest.mock as mock
+        fake_parts = [
+            mock.MagicMock(mountpoint="/media/pi/SANDISK_USB", device="/dev/sdb1"),
+            mock.MagicMock(mountpoint="/media/sda1", device="/dev/sda1"),
+            mock.MagicMock(mountpoint="/mnt/fast_ssd", device="/dev/sdc1"),
+            mock.MagicMock(mountpoint="/", device="/dev/mmcblk0p2"),
+            mock.MagicMock(mountpoint="/boot/firmware", device="/dev/mmcblk0p1"),
+        ]
+        storage_map = {
+            "/media/pi/SANDISK_USB": (128 * 1024**3, 64 * 1024**3),
+            "/media/sda1": (256 * 1024**3, 200 * 1024**3),
+            "/mnt/fast_ssd": (500 * 1024**3, 400 * 1024**3),
+        }
+
+        with mock.patch("psutil.disk_partitions", return_value=fake_parts), \
+             mock.patch.object(Path, "is_dir", return_value=True), \
+             mock.patch("Backup_Files.get_storage_info", side_effect=lambda p: storage_map.get(str(p), (0, 0))):
+            disks = Backup_Files.find_all_external_storages()
+            self.assertEqual(len(disks), 3)
+            self.assertIn(Path("/media/pi/SANDISK_USB"), disks)
+            self.assertIn(Path("/media/sda1"), disks)
+            self.assertIn(Path("/mnt/fast_ssd"), disks)
+            self.assertNotIn(Path("/"), disks)
+            self.assertNotIn(Path("/boot/firmware"), disks)
+
+            largest = Backup_Files.find_largest_external_storage()
+            self.assertEqual(largest, Path("/mnt/fast_ssd"))
+
+    def test_backup_interval_zero_disabled(self):
+        """backup_interval=0 indicates SD-only deployment: backup is never due."""
+        import unittest.mock as mock
+        with mock.patch("Backup_Files.get_backup_interval", return_value=0):
+            self.assertFalse(Backup_Files.is_backup_due())
+
 
 if __name__ == "__main__":
     unittest.main()

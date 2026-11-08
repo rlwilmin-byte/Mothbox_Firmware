@@ -815,10 +815,11 @@ def load_settings(filename):
                 elif setting == "backup_interval":
                     # Consumed by Backup_Files.py directly from the CSV; parsed
                     # here only so it is recognised (no "Unknown setting" nag)
-                    # and validated in the boot log. Valid 1-999, default 5.
+                    # and validated in the boot log. Valid 0-999 (0=disabled/SD-only), default 5.
                     bi = int(value)
-                    if not 1 <= bi <= 999:
-                        print(f"WARNING: backup_interval={bi} outside 1-999, Backup_Files will use 5")
+                    if not 0 <= bi <= 999:
+                        print(f"WARNING: backup_interval={bi} outside 0-999, using 5")
+                        bi = 5
                     result["backup_interval"] = bi
                 elif setting == "hardware":
                     # auto | pro | diy -- read directly by mothbox_hw.py; parsed
@@ -975,6 +976,14 @@ def check_media_health(mounts_file="/proc/mounts"):
     largest_usb_path = None
     largest_usb_free = 0
 
+    # Determine whether external USB backup is expected (backup_interval > 0)
+    backup_enabled = True
+    try:
+        from Backup_Files import get_backup_interval
+        backup_enabled = (get_backup_interval() > 0)
+    except Exception:
+        pass
+
     try:
         for part in psutil.disk_partitions(all=False):
             if (part.mountpoint.startswith("/media") or part.mountpoint.startswith("/mnt")) and "mmcblk" not in part.device:
@@ -1018,7 +1027,7 @@ def check_media_health(mounts_file="/proc/mounts"):
     # Prioritize primary warning message
     if root_ro:
         warning = "SD READ-ONLY"
-    elif not usb_found:
+    elif backup_enabled and not usb_found:
         warning = "NO USB DRIVE"
     elif usb_ro:
         warning = "USB READ-ONLY"
@@ -1284,6 +1293,14 @@ def final_backup_before_shutdown():
                  "power-off will cut them shortly.")
 
     # 3. The backup itself.
+    try:
+        from Backup_Files import get_backup_interval
+        if get_backup_interval() == 0:
+            log_info("USB backup disabled in settings (backup_interval=0 / SD-only mode). Skipping final backup.")
+            return
+    except Exception:
+        pass
+
     try:
         log_info("Running final backup (bypassing interval throttle)...")
         t0 = time.time()

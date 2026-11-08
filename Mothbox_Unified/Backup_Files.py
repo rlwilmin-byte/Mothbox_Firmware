@@ -103,7 +103,7 @@ LAST_BACKUP_FILE = CONTROL_ROOT / "last_backup_time.txt"
 
 SETTINGS_CSV = Path("/boot/firmware/mothbox_custom/mothbox_settings.csv")
 BACKUP_INTERVAL_DEFAULT = 5
-BACKUP_INTERVAL_MIN, BACKUP_INTERVAL_MAX = 1, 999
+BACKUP_INTERVAL_MIN, BACKUP_INTERVAL_MAX = 0, 999
 
 
 def get_backup_interval():
@@ -111,8 +111,9 @@ def get_backup_interval():
     Minutes between backups, read straight from mothbox_settings.csv
     (row: backup_interval,<minutes>,...). Same file the settings editor writes.
 
-    Default 5. Valid range 1-999; anything missing, non-numeric, or out of
-    range falls back to the default so a typo can never stall backups.
+    Default 5. Valid range 0-999 (0 disables USB backup / declares SD-only mode);
+    anything missing, non-numeric, or out of range falls back to the default so
+    a typo can never stall backups.
     """
     if not SETTINGS_CSV.exists():
         return BACKUP_INTERVAL_DEFAULT
@@ -144,6 +145,8 @@ def get_backup_interval():
 
 def is_backup_due():
     interval_mins = get_backup_interval()
+    if interval_mins == 0:
+        return False
     if not os.path.exists(LAST_BACKUP_FILE):
         return True
     try:
@@ -232,30 +235,40 @@ def get_storage_info(path):
     except OSError:
         return 0, 0  # Handle non-existent or inaccessible storages
 
+def find_all_external_storages():
+    """
+    Finds all mounted external storage devices and returns a dictionary:
+    {Path(mountpoint): (total_bytes, available_bytes)}
+    Scans partitions mounted under /media, /mnt, or /run/media, ignoring
+    the internal SD card (mmcblk).
+    """
+    disks = {}
+    try:
+        for part in psutil.disk_partitions(all=False):
+            mp = part.mountpoint
+            if (mp.startswith("/media") or mp.startswith("/mnt") or mp.startswith("/run/media")) and "mmcblk" not in part.device:
+                p = Path(mp)
+                if p.is_dir():
+                    total_size, available_size = get_storage_info(p)
+                    # SAFETY: Ignore 0GB ghost mounts or unreadable volumes
+                    if total_size > 0:
+                        disks[p] = (total_size, available_size)
+    except Exception as e:
+        print(f"[Backup] Error enumerating external disk partitions: {e}")
+    return disks
+
+
 def find_largest_external_storage():
-    largest_storage = None
-    largest_size = 0
-
-    # CHANGE: Look in /media instead of /media/pi
-    for mount_point in os.listdir("/media"):
-        path = Path(f"/media/{mount_point}")
-        
-        # SAFETY: Skip the 'pi' folder itself if it exists, and ignore the SD card
-        if mount_point == "pi" or "mmcblk" in mount_point:
-            continue
-
-        if is_mounted(path) and path.is_dir():
-            total_size, available_size = get_storage_info(path)
-            
-            # SAFETY: Ignore 0GB ghost drives
-            if total_size == 0:
-                continue
-
-            if available_size > largest_size:
-                largest_storage = path
-                largest_size = available_size
-                
-    return largest_storage
+    """
+    Finds the largest external storage device connected to the Raspberry Pi.
+    Returns:
+        The Path to the largest storage device or None if none is found.
+    """
+    disks = find_all_external_storages()
+    if not disks:
+        return None
+    # Rank by available storage space (descending)
+    return max(disks.items(), key=lambda item: item[1][1])[0]
     
     
 def is_mounted(path):
@@ -755,6 +768,10 @@ def incremental_backup_photos(source_dir, dest_root, backedup_dir, max_bytes=MAX
             print(f"[Backup] Verification failed for {src_file.name} -- leaving in source directory.")
 
     remove_empty_dirs(source_path)
+    try:
+        os.sync()
+    except Exception:
+        pass
     print(f"[Backup] Batch complete: {copied_count} photos moved to backup ({copied_bytes / 1e6:.1f} MB transferred).")
     return copied_count, copied_bytes, disk_full
 
@@ -816,6 +833,13 @@ def is_takephoto_active():
 
 if __name__ == "__main__":
     FINAL_BACKUP = "--final" in sys.argv[1:]
+
+    # SD-only / backup disabled mode
+    if get_backup_interval() == 0:
+        if FINAL_BACKUP:
+            print("USB backup disabled in settings (backup_interval=0 / SD-only mode). Skipping final backup.")
+        sys.exit(0)
+
     if os.path.exists(BOOT_LOCK) and not FINAL_BACKUP:
         sys.exit(0)
 
@@ -848,15 +872,7 @@ if __name__ == "__main__":
     print("Desktop Available Storage: \t" + str(desktop_available/1000000000))
 
     # Find all external drives and rank by available space (descending)
-    disks = {}
-    for mount_point in os.listdir("/media"):
-        path = Path(f"/media/{mount_point}")
-        if mount_point == "pi" or "mmcblk" in mount_point:
-            continue
-        if path.is_dir() and is_mounted(path):
-            total_size, available_size = get_storage_info(path)
-            if total_size > 0:
-                disks[path] = total_size, available_size
+    disks = find_all_external_storages()
 
     print("~~~sorting disks~~~~~~")
     if disks:
@@ -869,6 +885,7 @@ if __name__ == "__main__":
     else:
         print("No external drives found.")
         print("Skipping backup. Not purging photos_backedup because no external storage is available to confirm data is safe.")
+        record_backup_done()  # Record attempt to enforce interval backoff (avoid 60s thrashing)
         exit(1)
     print("~~~sorted~~~~~~")
 
@@ -930,6 +947,10 @@ if __name__ == "__main__":
         sys.exit(2)
     else:
         record_backup_done()
+        try:
+            os.sync()
+        except Exception:
+            pass
         print("stuff worked out BACKUP COMPLETE")
     print("end")
 
