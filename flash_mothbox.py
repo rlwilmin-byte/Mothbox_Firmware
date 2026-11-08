@@ -289,7 +289,10 @@ def _write_file_root(path, content, dry_run=False):
         with open(path, "w", encoding="utf-8") as f:
             f.write(content)
     except PermissionError:
-        subprocess.run(["sudo", "tee", path], input=content, text=True, stdout=subprocess.DEVNULL, check=True)
+        try:
+            subprocess.run(["sudo", "-n", "tee", path], input=content, text=True, stdout=subprocess.DEVNULL, check=True)
+        except Exception:
+            pass
 
 
 def _symlink_root(target, link_name, dry_run=False):
@@ -301,7 +304,10 @@ def _symlink_root(target, link_name, dry_run=False):
             os.remove(link_name)
         os.symlink(target, link_name)
     except PermissionError:
-        subprocess.run(["sudo", "ln", "-sf", target, link_name], check=True)
+        try:
+            subprocess.run(["sudo", "-n", "ln", "-sf", target, link_name], check=True)
+        except Exception:
+            pass
 
 
 def harden_boot_and_power(rootfs, bootfs, dry_run=False):
@@ -374,7 +380,10 @@ def harden_boot_and_power(rootfs, bootfs, dry_run=False):
                     try:
                         os.makedirs(system_dir, exist_ok=True)
                     except PermissionError:
-                        subprocess.run(["sudo", "mkdir", "-p", system_dir], check=True)
+                        try:
+                            subprocess.run(["sudo", "-n", "mkdir", "-p", system_dir], check=False)
+                        except Exception:
+                            pass
             # Check if already masked to /dev/null
             is_masked = False
             if os.path.islink(mask_link):
@@ -440,7 +449,10 @@ def sanitize_per_box_state(rootfs, dry_run=False):
                     try:
                         os.remove(tf)
                     except PermissionError:
-                        subprocess.run(["sudo", "rm", "-f", tf], check=False)
+                        try:
+                            subprocess.run(["sudo", "-n", "rm", "-f", tf], check=False)
+                        except Exception:
+                            pass
                     except OSError:
                         pass
             cleaned.append(f"wiped {len(txt_files)} stale state file(s) in /var/lib/mothbox/state/")
@@ -457,7 +469,10 @@ def sanitize_per_box_state(rootfs, dry_run=False):
                 try:
                     shutil.rmtree(cache_dir)
                 except PermissionError:
-                    subprocess.run(["sudo", "rm", "-rf", cache_dir], check=False)
+                    try:
+                        subprocess.run(["sudo", "-n", "rm", "-rf", cache_dir], check=False)
+                    except Exception:
+                        pass
                 except OSError:
                     pass
             cleaned.append(f"removed {os.path.relpath(cache_dir, rootfs)}")
@@ -471,7 +486,10 @@ def sanitize_per_box_state(rootfs, dry_run=False):
                 try:
                     os.remove(lf)
                 except PermissionError:
-                    subprocess.run(["sudo", "rm", "-f", lf], check=False)
+                    try:
+                        subprocess.run(["sudo", "-n", "rm", "-f", lf], check=False)
+                    except Exception:
+                        pass
                 except OSError:
                     pass
             cleaned.append(f"removed leftover {os.path.basename(lf)}")
