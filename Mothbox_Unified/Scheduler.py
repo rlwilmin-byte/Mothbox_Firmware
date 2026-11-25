@@ -74,6 +74,7 @@ import logging
 import re
 import RPi.GPIO as GPIO
 import fcntl
+import socket
 
 # EEPROM safety module -- must live alongside this script (or on PYTHONPATH)
 from eeprom_safe import (
@@ -233,19 +234,203 @@ def should_update_display(event, settings_dict, current_mode, next_epoch=None, n
     return True
 
 
-def configure_wifi_for_mode(mode, enable_wifi=False):
+def _is_wired_ethernet_iface(iface_name):
+    """Returns True if interface name looks like a wired Ethernet NIC."""
+    name = str(iface_name or "").strip().lower()
+    return name.startswith(("eth", "en"))
+
+
+def has_wired_ethernet_link(net_dir="/sys/class/net"):
+    """
+    Checks /sys/class/net for a wired Ethernet interface (eth*, en*) with link/carrier up.
+    Returns the interface name (e.g. 'eth0') if carrier is up, or None otherwise.
+    """
+    try:
+        if not os.path.isdir(net_dir):
+            return None
+        for iface in sorted(os.listdir(net_dir)):
+            if not _is_wired_ethernet_iface(iface):
+                continue
+            iface_dir = os.path.join(net_dir, iface)
+            carrier_path = os.path.join(iface_dir, "carrier")
+            operstate_path = os.path.join(iface_dir, "operstate")
+            try:
+                if os.path.exists(carrier_path):
+                    with open(carrier_path, "r") as f:
+                        if f.read().strip() == "1":
+                            return iface
+                    continue
+            except OSError:
+                # carrier may return EINVAL if interface is down; check operstate below
+                pass
+            try:
+                if os.path.exists(operstate_path):
+                    with open(operstate_path, "r") as f:
+                        if f.read().strip().lower() == "up":
+                            return iface
+            except OSError:
+                pass
+    except Exception:
+        pass
+    return None
+
+
+def set_wifi_radio(enabled):
+    """
+    Brings Wi-Fi radio up (stopping lowpower.timer and unblocking rfkill/nmcli)
+    or forces Wi-Fi radio down to save power.
+    """
+    MOTHPOWER = "/home/pi/Desktop/Mothbox/scripts/MothPower"
+    if enabled:
+        print("[NET] Bringing up Wi-Fi and stopping lowpower.timer")
+        for cmd in (
+            ["bash", f"{MOTHPOWER}/stop_lowpower.sh"],
+            ["systemctl", "stop", "lowpower.timer"],
+            ["bash", f"{MOTHPOWER}/powerup_wifi.sh"],
+            ["nmcli", "radio", "wifi", "on"],
+        ):
+            try:
+                subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=15)
+            except Exception:
+                pass
+    else:
+        print("[NET] Disabling Wi-Fi radio to save power")
+        for cmd in (
+            ["bash", f"{MOTHPOWER}/lowpower.sh"],
+            ["nmcli", "radio", "wifi", "off"],
+        ):
+            try:
+                subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=15)
+            except Exception:
+                pass
+
+
+def select_and_bring_up_network(network_interface="auto", net_dir="/sys/class/net", carrier_wait_s=0):
+    """
+    Selects and configures the active network interface ('auto', 'wifi', or 'ethernet'):
+      - 'ethernet': uses wired LAN and keeps Wi-Fi radio down.
+      - 'wifi': stops lowpower.timer and brings up Wi-Fi.
+      - 'auto': prefers wired Ethernet when carrier/link is up (disabling Wi-Fi to save
+        power); otherwise falls back to Wi-Fi.
+    Returns 'ethernet' or 'wifi'.
+    """
+    mode_sel = str(network_interface or "auto").strip().lower()
+    if mode_sel not in ("auto", "wifi", "ethernet"):
+        print(f"[NET] Unknown network_interface '{network_interface}' -- defaulting to 'auto'")
+        mode_sel = "auto"
+
+    if mode_sel == "ethernet":
+        print("[NET] network_interface=ethernet -- keeping Wi-Fi radio down and using wired LAN")
+        set_wifi_radio(False)
+        wired = has_wired_ethernet_link(net_dir=net_dir)
+        if not wired and os.path.isdir(net_dir):
+            for iface in sorted(os.listdir(net_dir)):
+                if _is_wired_ethernet_iface(iface):
+                    try:
+                        subprocess.run(["ip", "link", "set", iface, "up"], check=False, capture_output=True, timeout=10)
+                    except Exception:
+                        pass
+            if carrier_wait_s > 0:
+                deadline = time.time() + float(carrier_wait_s)
+                while time.time() < deadline:
+                    wired = has_wired_ethernet_link(net_dir=net_dir)
+                    if wired:
+                        break
+                    time.sleep(0.5)
+        if wired:
+            print(f"[NET] Wired Ethernet carrier active on {wired}")
+        else:
+            print("[NET] Warning: network_interface=ethernet selected, but no wired carrier detected yet")
+        return "ethernet"
+
+    if mode_sel == "wifi":
+        print("[NET] network_interface=wifi -- enabling Wi-Fi")
+        set_wifi_radio(True)
+        return "wifi"
+
+    # mode_sel == "auto"
+    wired = has_wired_ethernet_link(net_dir=net_dir)
+    if not wired and carrier_wait_s > 0 and os.path.isdir(net_dir):
+        has_wired_nic = any(_is_wired_ethernet_iface(i) for i in os.listdir(net_dir))
+        if has_wired_nic:
+            deadline = time.time() + float(carrier_wait_s)
+            while time.time() < deadline:
+                wired = has_wired_ethernet_link(net_dir=net_dir)
+                if wired:
+                    break
+                time.sleep(0.5)
+
+    if wired:
+        print(f"[NET] Auto-selected wired Ethernet ({wired}) -- disabling Wi-Fi radio to save power")
+        set_wifi_radio(False)
+        return "ethernet"
+
+    print("[NET] Auto-selected Wi-Fi (no wired Ethernet carrier detected)")
+    set_wifi_radio(True)
+    return "wifi"
+
+
+def wait_for_network_connectivity(timeout_s=90, poll_interval_s=2.0):
+    """
+    Waits up to timeout_s seconds for network connectivity (default route + TCP/ICMP reachability).
+    Returns True if connectivity is established, False on timeout.
+    """
+    deadline = time.time() + float(timeout_s)
+    attempt = 0
+    while True:
+        attempt += 1
+        route_ok = False
+        try:
+            r = subprocess.run(["ip", "route", "show", "default"], capture_output=True, text=True, timeout=5)
+            route_ok = (r.returncode == 0 and bool((r.stdout or "").strip()))
+        except Exception:
+            route_ok = True  # allow socket/ping check if `ip` binary is absent in test env
+
+        if route_ok:
+            for host, port in (("1.1.1.1", 53), ("8.8.8.8", 53)):
+                try:
+                    with socket.create_connection((host, port), timeout=2):
+                        print(f"[NET] Connectivity verified via TCP {host}:{port} (attempt {attempt}).")
+                        return True
+                except OSError:
+                    pass
+            try:
+                p = subprocess.run(["ping", "-c", "1", "-W", "2", "1.1.1.1"], capture_output=True, text=True, timeout=5)
+                if p.returncode == 0:
+                    print(f"[NET] Connectivity verified via ICMP 1.1.1.1 (attempt {attempt}).")
+                    return True
+            except Exception:
+                pass
+
+        if time.time() >= deadline:
+            break
+        time.sleep(min(float(poll_interval_s), max(0.1, deadline - time.time())))
+
+    print(f"[NET] WARNING: Network connectivity not verified within {timeout_s}s.")
+    return False
+
+
+def configure_wifi_for_mode(mode, enable_wifi=False, network_interface="auto", defer_wifi_block=False):
     """
     Enable wifi for modes that need it, disable for everything else.
     Uses existing MothPower scripts.
-    If enable_wifi is True (configured via CSV), wifi is kept on regardless of mode.
+    If enable_wifi is True (configured via CSV), wifi is kept on unless network_interface == 'ethernet'.
+    If defer_wifi_block is True (e.g. SYNC boot candidate), avoid blocking Wi-Fi before SYNC selects the interface.
     """
     MOTHPOWER = "/home/pi/Desktop/Mothbox/scripts/MothPower"
     wifi_modes = {"DEBUG", "PARTY", "HI_POW"}
+    iface_pref = str(network_interface or "auto").strip().lower()
 
     if mode in wifi_modes or enable_wifi:
-        print(f"Mode is {mode} (enable_wifi={enable_wifi}) -- enabling wifi")
-        subprocess.run(["bash", f"{MOTHPOWER}/stop_lowpower.sh"], check=False)
-        subprocess.run(["bash", f"{MOTHPOWER}/powerup_wifi.sh"], check=False)
+        if iface_pref == "ethernet" and mode not in {"DEBUG", "PARTY"}:
+            print(f"Mode is {mode} (network_interface=ethernet) -- keeping wifi disabled")
+            subprocess.run(["bash", f"{MOTHPOWER}/lowpower.sh"], check=False)
+        else:
+            print(f"Mode is {mode} (enable_wifi={enable_wifi}) -- enabling wifi")
+            subprocess.run(["bash", f"{MOTHPOWER}/stop_lowpower.sh"], check=False)
+            subprocess.run(["bash", f"{MOTHPOWER}/powerup_wifi.sh"], check=False)
+    elif defer_wifi_block:
+        print(f"Mode is {mode} (SYNC candidate) -- deferring network configuration to SYNC mode")
     else:
         print(f"Mode is {mode} -- disabling wifi")
         subprocess.run(["bash", f"{MOTHPOWER}/lowpower.sh"], check=False)
@@ -664,6 +849,16 @@ SETTING_DEFAULTS = {
     "epaper_mode":  "sparse",
     "enable_gps":   False,
     "enable_wifi":  False,
+    "sync_enabled": False,
+    "sync_hour":    12,
+    "sync_runtime": 90,
+    "network_interface": "auto",
+    "rclone_remote": "gdrive:Mothbox",
+    "local_retention_days": 5,
+    "disk_prune_threshold_pct": 80,
+    "notify_url":   "",
+    "deploy_start_date": "",
+    "deploy_end_date":   "",
 }
 
 def load_settings_for_wakeup(filepath=None):
@@ -832,6 +1027,59 @@ def load_settings(filename):
                     result["enable_gps"] = value.strip().lower() in ("true", "1", "yes")
                 elif setting in ("enable_wifi", "wifi_enabled"):
                     result["enable_wifi"] = value.strip().lower() in ("true", "1", "yes")
+                elif setting == "sync_enabled":
+                    result["sync_enabled"] = value.strip().lower() in ("true", "1", "yes")
+                elif setting == "sync_hour":
+                    sh = int(value)
+                    if 0 <= sh <= 23:
+                        result["sync_hour"] = sh
+                    else:
+                        print(f"WARNING: sync_hour={sh} outside 0-23, using 12")
+                        result["sync_hour"] = 12
+                elif setting == "sync_runtime":
+                    sr = int(value)
+                    if 1 <= sr <= 360:
+                        result["sync_runtime"] = sr
+                    else:
+                        print(f"WARNING: sync_runtime={sr} outside 1-360, using 90")
+                        result["sync_runtime"] = 90
+                elif setting == "network_interface":
+                    ni = value.strip().lower()
+                    if ni in ("auto", "wifi", "ethernet"):
+                        result["network_interface"] = ni
+                    else:
+                        print(f"WARNING: Unknown network_interface '{value}', using auto")
+                        result["network_interface"] = "auto"
+                elif setting == "rclone_remote":
+                    rr = value.strip()
+                    result["rclone_remote"] = rr if rr else "gdrive:Mothbox"
+                elif setting == "local_retention_days":
+                    lrd = int(value)
+                    if lrd >= 0:
+                        result["local_retention_days"] = lrd
+                    else:
+                        print(f"WARNING: local_retention_days={lrd} < 0, using 5")
+                        result["local_retention_days"] = 5
+                elif setting == "disk_prune_threshold_pct":
+                    pct = float(value)
+                    if 1 <= pct <= 100:
+                        result["disk_prune_threshold_pct"] = int(pct) if pct.is_integer() else pct
+                    else:
+                        print(f"WARNING: disk_prune_threshold_pct={pct} outside 1-100, using 80")
+                        result["disk_prune_threshold_pct"] = 80
+                elif setting == "notify_url":
+                    result["notify_url"] = value.strip()
+                elif setting in ("deploy_start_date", "deploy_end_date"):
+                    ds = value.strip()
+                    if not ds:
+                        result[setting] = ""
+                    else:
+                        try:
+                            datetime.date.fromisoformat(ds)
+                            result[setting] = ds
+                        except ValueError:
+                            print(f"WARNING: Invalid {setting} '{value}' (expected YYYY-MM-DD), ignoring")
+                            result[setting] = ""
                 else:
                     print(f"Warning: Unknown setting: {setting}. Ignoring.")
             except (ValueError, TypeError):
@@ -1374,7 +1622,9 @@ def run_shutdown_pi5(early_reason=None):
 
     # --- Guard: don't shut down if we're still inside a scheduled session window ---
     # Bypassed if this is an intentional early shutdown (e.g. storage full or critical battery)
-    if not early_reason:
+    # or when shutting down from SYNC mode.
+    current_mode = read_control("mode", "ACTIVE")
+    if not early_reason and current_mode != "SYNC":
         cron_source = switch_schedule if use_switch_schedule else load_settings_for_wakeup()
         current_runtime = int(read_control("runtime", runtime))
         remaining_minutes = should_abort_shutdown(cron_source, current_runtime)
@@ -1392,6 +1642,8 @@ def run_shutdown_pi5(early_reason=None):
                 except OSError:
                     pass
             return
+    elif current_mode == "SYNC" and not early_reason:
+        log_info("Mode is SYNC -- session window abort guard bypassed.")
     else:
         log_info(f"Early shutdown active ({early_reason}) -- session window guard bypassed.")
     # --- End guard ---
@@ -1406,7 +1658,13 @@ def run_shutdown_pi5(early_reason=None):
     cron_expression = build_cron_expression(cron_source)
     log_info(f"Cron expression: {cron_expression}")
 
-    next_epoch_time = calculate_next_event(cron_expression, utc_off)
+    skip_sync_window = (current_mode == "SYNC" or early_reason == "sync_complete")
+    next_epoch_time = calculate_next_event(
+        cron_expression,
+        utc_off,
+        settings=settings,
+        skip_current_sync_window=skip_sync_window,
+    )
     clear_wakeup_alarm()
     set_wakeup_alarm(next_epoch_time)
     log_ok(f"Next wakeup scheduled for: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(next_epoch_time))}")
@@ -1415,6 +1673,8 @@ def run_shutdown_pi5(early_reason=None):
     # set -- now flush whatever the throttled cron backup didn't get to.
     if early_reason and "battery" in str(early_reason).lower():
         log_warn("[SHUTDOWN] Critical battery condition: skipping final backup to cut load immediately and prevent brownout.")
+    elif current_mode == "SYNC" or early_reason == "sync_complete":
+        log_info("[SHUTDOWN] SYNC mode complete -- skipping capture final USB backup.")
     else:
         final_backup_before_shutdown()
 
@@ -1478,7 +1738,13 @@ def run_shutdown_pi5(early_reason=None):
     if next_epoch_time <= (now_epoch + min_shutdown_margin_s):
         log_warn(f"[SHUTDOWN] Delays pushed actual halt ({now_epoch:.0f}) past or within {min_shutdown_margin_s}s "
                  f"of armed wake target ({next_epoch_time}). Advancing to next scheduled window...")
-        next_epoch_time = calculate_next_event(cron_expression, utc_off, base_time=(now_epoch + min_shutdown_margin_s))
+        next_epoch_time = calculate_next_event(
+            cron_expression,
+            utc_off,
+            base_time=(now_epoch + min_shutdown_margin_s),
+            settings=settings,
+            skip_current_sync_window=skip_sync_window,
+        )
 
     clear_wakeup_alarm()
     set_wakeup_alarm(next_epoch_time)
@@ -1537,7 +1803,7 @@ def run_shutdown_pi5_FAST(early_reason=None):
     # Note: OFF mode bypasses this check intentionally -- if the user flipped the
     # Active switch off, they want the device to shut down regardless of schedule.
     current_mode = read_control("mode", "ACTIVE")
-    if current_mode not in ("OFF", "STANDBY") and not early_reason:
+    if current_mode not in ("OFF", "STANDBY", "SYNC") and not early_reason:
         cron_source = switch_schedule if use_switch_schedule else load_settings_for_wakeup()
         current_runtime = int(read_control("runtime", runtime))
         remaining_minutes = should_abort_shutdown(cron_source, current_runtime)
@@ -1571,7 +1837,13 @@ def run_shutdown_pi5_FAST(early_reason=None):
     cron_expression = build_cron_expression(cron_source)
     log_info(f"Cron expression: {cron_expression}")
 
-    next_epoch_time = calculate_next_event(cron_expression, utc_off)
+    skip_sync_window = (current_mode == "SYNC" or early_reason == "sync_complete")
+    next_epoch_time = calculate_next_event(
+        cron_expression,
+        utc_off,
+        settings=settings,
+        skip_current_sync_window=skip_sync_window,
+    )
     clear_wakeup_alarm()
     set_wakeup_alarm(next_epoch_time)
     log_ok(f"Next wakeup scheduled for: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(next_epoch_time))}")
@@ -1607,7 +1879,13 @@ def run_shutdown_pi5_FAST(early_reason=None):
     min_shutdown_margin_s = 45
     if next_epoch_time <= (now_epoch + min_shutdown_margin_s):
         log_warn(f"[SHUTDOWN] Fast shutdown delays pushed halt past or within {min_shutdown_margin_s}s of armed wake target. Advancing wake...")
-        next_epoch_time = calculate_next_event(cron_expression, utc_off, base_time=(now_epoch + min_shutdown_margin_s))
+        next_epoch_time = calculate_next_event(
+            cron_expression,
+            utc_off,
+            base_time=(now_epoch + min_shutdown_margin_s),
+            settings=settings,
+            skip_current_sync_window=skip_sync_window,
+        )
 
     clear_wakeup_alarm()
     set_wakeup_alarm(next_epoch_time)
@@ -1827,32 +2105,225 @@ def modify_hours(data, offsett_value, key="hour"):
 
     return data  # Return the modified dictionary (or original if no modification)
 
-def calculate_next_event(cron_expression, utcOff, base_time=None):
-    cron = CronTab(user="root")
-    job = cron.new(command="echo hello_world")
-    job.setall(cron_expression)
+def _parse_bool_setting(val, default=False):
+    if isinstance(val, bool):
+        return val
+    if val is None:
+        return default
+    s = str(val).strip().lower()
+    if s in ("true", "1", "yes"):
+        return True
+    if s in ("false", "0", "no"):
+        return False
+    return default
 
-    # Work entirely in UTC
+
+def _parse_deploy_date(value):
+    s = str(value or "").strip()
+    if not s:
+        return None
+    try:
+        return datetime.date.fromisoformat(s)
+    except (ValueError, TypeError):
+        return None
+
+
+def _parse_cron_field(field_str, min_val, max_val):
+    """Parses a single 5-field cron component (*, */n, a-b, comma lists) into a sorted list of ints."""
+    field_str = str(field_str).strip()
+    if field_str == "*":
+        return list(range(min_val, max_val + 1))
+    values = set()
+    for part in field_str.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        step = 1
+        if "/" in part:
+            base, step_s = part.split("/", 1)
+            step = max(1, int(step_s))
+        else:
+            base = part
+        if base == "*":
+            lo, hi = min_val, max_val
+        elif "-" in base:
+            lo_s, hi_s = base.split("-", 1)
+            lo, hi = int(lo_s), int(hi_s)
+        else:
+            val = int(base)
+            if min_val <= val <= max_val:
+                values.add(val)
+            continue
+        for v in range(max(min_val, lo), min(max_val, hi) + 1, step):
+            values.add(v)
+    return sorted(values)
+
+
+def _pure_cron_next_local(cron_expression, now_local):
+    """
+    Pure-Python next-occurrence resolver for standard 5-field cron expressions
+    ('minute hour dom month dow'). Used as fallback when python-crontab is unavailable.
+    """
+    parts = str(cron_expression).strip().split()
+    if len(parts) != 5:
+        raise ValueError(f"Invalid cron expression: {cron_expression!r}")
+    min_f, hr_f, dom_f, mon_f, dow_f = parts
+    minutes = _parse_cron_field(min_f, 0, 59)
+    hours = _parse_cron_field(hr_f, 0, 23)
+    doms = set(_parse_cron_field(dom_f, 1, 31)) if dom_f != "*" else None
+    months = set(_parse_cron_field(mon_f, 1, 12)) if mon_f != "*" else None
+    if dow_f == "*":
+        py_weekdays = set(range(7))
+    else:
+        raw_dows = _parse_cron_field(dow_f, 0, 7)
+        py_weekdays = {(d - 1) % 7 for d in raw_dows}
+
+    start_dt = now_local.replace(second=0, microsecond=0) + datetime.timedelta(minutes=1)
+    for day_offset in range(0, 366 * 4):
+        d = start_dt.date() + datetime.timedelta(days=day_offset)
+        if months is not None and d.month not in months:
+            continue
+        if doms is not None and d.day not in doms:
+            continue
+        if d.weekday() not in py_weekdays:
+            continue
+        for h in hours:
+            for m in minutes:
+                cand = datetime.datetime(d.year, d.month, d.day, h, m, tzinfo=now_local.tzinfo)
+                if cand >= start_dt:
+                    return cand
+    raise RuntimeError(f"No cron match within 4 years for {cron_expression!r}")
+
+
+def _to_utc_datetime(base_time=None):
     if base_time is not None:
         if isinstance(base_time, (int, float)):
-            now_utc = datetime.datetime.fromtimestamp(base_time, tz=datetime.timezone.utc)
-        elif hasattr(base_time, "tzinfo") and base_time.tzinfo is not None:
-            now_utc = base_time.astimezone(datetime.timezone.utc)
-        else:
-            now_utc = datetime.datetime.now(datetime.timezone.utc)
+            return datetime.datetime.fromtimestamp(base_time, tz=datetime.timezone.utc)
+        if hasattr(base_time, "tzinfo"):
+            if base_time.tzinfo is not None:
+                return base_time.astimezone(datetime.timezone.utc)
+            return base_time.replace(tzinfo=datetime.timezone.utc)
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def _calculate_cron_event(cron_expression, utcOff, base_time=None):
+    now_utc = _to_utc_datetime(base_time)
+    offset_td = datetime.timedelta(hours=float(utcOff))
+    now_local = now_utc + offset_td
+
+    crontab_cls = globals().get("CronTab")
+    if crontab_cls is not None:
+        cron = crontab_cls(user="root")
+        job = cron.new(command="echo hello_world")
+        job.setall(cron_expression)
+        sched = job.schedule(date_from=now_local)
+        next_local = sched.get_next()
     else:
-        now_utc = datetime.datetime.now(datetime.timezone.utc)
+        next_local = _pure_cron_next_local(cron_expression, now_local)
 
-    # Convert UTC -> LOCAL using known offset
-    now_local = now_utc + datetime.timedelta(hours=float(utcOff))
-
-    schedule = job.schedule(date_from=now_local)
-    next_local = schedule.get_next()
-
-    # Convert back LOCAL -> UTC
-    next_utc = next_local - datetime.timedelta(hours=float(utcOff))
-
+    next_utc = next_local - offset_td
     return int(next_utc.timestamp())
+
+
+EARLY_WAKE_GRACE_MIN = 3   # a wake that lands this much before a slot still counts as "in session"
+
+
+def calculate_next_dual_wakeup(
+    cron_expression,
+    utcOff,
+    settings=None,
+    base_time=None,
+    skip_current_sync_window=False,
+):
+    """
+    Computes the earliest upcoming RTC wakeup epoch between:
+      1. Nightly capture schedule (`cron_expression`), gated by optional
+         `deploy_start_date` and `deploy_end_date` in local wall-clock dates.
+      2. Daily `sync_hour` (`0 <sync_hour> * * *`) when `sync_enabled` is True
+         (NEVER suppressed by capture date bounds, keeping the unit remotely
+         accessible before/after capture deployment dates).
+    """
+    if not settings:
+        return _calculate_cron_event(cron_expression, utcOff, base_time=base_time)
+
+    now_utc = _to_utc_datetime(base_time)
+    offset_td = datetime.timedelta(hours=float(utcOff))
+    now_local = now_utc + offset_td
+
+    sync_enabled = _parse_bool_setting(settings.get("sync_enabled", False), default=False)
+    try:
+        sync_hour = int(settings.get("sync_hour", 12))
+        if not 0 <= sync_hour <= 23:
+            sync_hour = 12
+    except (ValueError, TypeError):
+        sync_hour = 12
+
+    start_date = _parse_deploy_date(settings.get("deploy_start_date", ""))
+    end_date = _parse_deploy_date(settings.get("deploy_end_date", ""))
+
+    # 1. Next capture wakeup (bounded by deploy_start_date / deploy_end_date)
+    next_capture_epoch = None
+    if start_date is not None and end_date is not None and start_date > end_date:
+        print(f"[!] deploy_start_date ({start_date}) > deploy_end_date ({end_date}) -- capture schedule disabled.")
+    else:
+        search_utc = now_utc
+        if start_date is not None and now_local.date() < start_date:
+            # Start searching just before 00:00:00 local on deploy_start_date so
+            # a midnight (00:xx) capture slot on deploy_start_date itself is included.
+            start_local_dt = datetime.datetime.combine(
+                start_date, datetime.time(0, 0, 0), tzinfo=datetime.timezone.utc
+            ) - datetime.timedelta(seconds=1)
+            search_utc = start_local_dt - offset_td
+
+        cand_capture = _calculate_cron_event(cron_expression, utcOff, base_time=search_utc)
+        cand_local = datetime.datetime.fromtimestamp(cand_capture, tz=datetime.timezone.utc) + offset_td
+        if end_date is not None and cand_local.date() > end_date:
+            next_capture_epoch = None
+        else:
+            next_capture_epoch = cand_capture
+
+    # 2. Next daily SYNC wakeup (never gated by capture deploy dates)
+    next_sync_epoch = None
+    if sync_enabled:
+        sync_search_utc = now_utc
+        if skip_current_sync_window:
+            grace_td = datetime.timedelta(minutes=EARLY_WAKE_GRACE_MIN)
+            for day_offset in (0, 1):
+                slot_local = datetime.datetime.combine(
+                    now_local.date() + datetime.timedelta(days=day_offset),
+                    datetime.time(hour=sync_hour, minute=0),
+                    tzinfo=now_local.tzinfo,
+                )
+                if slot_local - grace_td <= now_local < slot_local + datetime.timedelta(seconds=60):
+                    sync_search_utc = (slot_local + datetime.timedelta(seconds=60)) - offset_td
+                    break
+        sync_cron = f"0 {sync_hour} * * *"
+        next_sync_epoch = _calculate_cron_event(sync_cron, utcOff, base_time=sync_search_utc)
+
+    candidates = [t for t in (next_capture_epoch, next_sync_epoch) if t is not None]
+    if candidates:
+        return min(candidates)
+
+    print("[!] Warning: No valid capture or sync wakeup found (deployment ended and sync_enabled=False). Defaulting to +24h wakeup.")
+    return int(now_utc.timestamp()) + 86400
+
+
+def calculate_next_event(
+    cron_expression,
+    utcOff,
+    base_time=None,
+    settings=None,
+    skip_current_sync_window=False,
+):
+    if settings is not None:
+        return calculate_next_dual_wakeup(
+            cron_expression,
+            utcOff,
+            settings=settings,
+            base_time=base_time,
+            skip_current_sync_window=skip_current_sync_window,
+        )
+    return _calculate_cron_event(cron_expression, utcOff, base_time=base_time)
 
 def clear_wakeup_alarm():
     """
@@ -1978,7 +2449,7 @@ def arm_provisional_rtc_wakeup():
             except Exception:
                 utc_off = 0.0
 
-        next_epoch = calculate_next_event(cron_expr, utc_off)
+        next_epoch = calculate_next_event(cron_expr, utc_off, settings=settings)
 
         # 3. Latch to hardware sysfs
         clear_wakeup_alarm()
@@ -2124,9 +2595,7 @@ def parse_int_list(value):
         return [int(v.strip()) for v in value.split(",") if v.strip()]
     return []
 
-EARLY_WAKE_GRACE_MIN = 3   # a wake that lands this much before a slot still counts as "in session"
-
-def is_now_in_schedule(settings, runtime_minutes, grace_minutes=EARLY_WAKE_GRACE_MIN):
+def is_now_in_schedule(settings, runtime_minutes, grace_minutes=EARLY_WAKE_GRACE_MIN, now_dt=None):
     """
     True if now falls inside a scheduled session window.
 
@@ -2137,12 +2606,29 @@ def is_now_in_schedule(settings, runtime_minutes, grace_minutes=EARLY_WAKE_GRACE
     down; that alarm then fires during the shutdown, is consumed, and the
     box powers off with nothing pending. It never wakes again.
     """
-    now = datetime.datetime.now()
+    now = now_dt if now_dt is not None else datetime.datetime.now()
     grace = datetime.timedelta(minutes=grace_minutes)
 
-    minutes = parse_int_list(settings.get("minute", ""))
-    hours = parse_int_list(settings.get("hour", ""))
-    weekdays_raw = parse_int_list(settings.get("weekday", ""))
+    start_date = None
+    end_date = None
+    start_str = str(settings.get("deploy_start_date", "") or "").strip()
+    end_str = str(settings.get("deploy_end_date", "") or "").strip()
+    if start_str:
+        try:
+            start_date = datetime.date.fromisoformat(start_str)
+        except ValueError:
+            start_date = None
+    if end_str:
+        try:
+            end_date = datetime.date.fromisoformat(end_str)
+        except ValueError:
+            end_date = None
+    if start_date is not None and end_date is not None and start_date > end_date:
+        return False
+
+    minutes = parse_int_list(str(settings.get("minute", "")).replace(";", ","))
+    hours = parse_int_list(str(settings.get("hour", "")).replace(";", ","))
+    weekdays_raw = parse_int_list(str(settings.get("weekday", "")).replace(";", ","))
 
     # Convert CSV weekday (1-7) -> Python weekday (0-6)
     weekdays = [(d - 1) % 7 for d in weekdays_raw]
@@ -2154,6 +2640,11 @@ def is_now_in_schedule(settings, runtime_minutes, grace_minutes=EARLY_WAKE_GRACE
     # a few seconds before a 00:00 slot is inside the grace window.
     for day_offset in (1, 0, -1):
         day = now.date() + datetime.timedelta(days=day_offset)
+        if start_date is not None and day < start_date:
+            continue
+        if end_date is not None and day > end_date:
+            continue
+
         weekday = (now_weekday + day_offset) % 7
 
         if weekday not in weekdays:
@@ -2173,6 +2664,258 @@ def is_now_in_schedule(settings, runtime_minutes, grace_minutes=EARLY_WAKE_GRACE
                     return True
 
     return False
+
+
+def is_now_in_sync_window(settings, now_dt=None, grace_minutes=EARLY_WAKE_GRACE_MIN):
+    """
+    Returns True if sync_enabled is True and now_dt falls inside the daily
+    [sync_hour:00 - grace, sync_hour:00 + sync_runtime) window.
+    Never suppressed by deploy_start_date / deploy_end_date.
+    """
+    if not _parse_bool_setting(settings.get("sync_enabled", False), default=False):
+        return False
+
+    try:
+        sync_hour = int(settings.get("sync_hour", 12))
+        if not 0 <= sync_hour <= 23:
+            sync_hour = 12
+    except (ValueError, TypeError):
+        sync_hour = 12
+
+    try:
+        sync_runtime = int(settings.get("sync_runtime", 90))
+        if sync_runtime < 1:
+            sync_runtime = 90
+    except (ValueError, TypeError):
+        sync_runtime = 90
+
+    now = now_dt if now_dt is not None else datetime.datetime.now()
+    grace = datetime.timedelta(minutes=grace_minutes)
+
+    for day_offset in (1, 0, -1):
+        day = now.date() + datetime.timedelta(days=day_offset)
+        slot_start = datetime.datetime.combine(day, datetime.time(hour=sync_hour, minute=0))
+        slot_end = slot_start + datetime.timedelta(minutes=sync_runtime)
+        if slot_start - grace <= now < slot_end:
+            return True
+    return False
+
+
+def check_sync_battery_ok(bat20_volts, hw=None):
+    """
+    Low-battery guard for SYNC mode using bat_20perVolts.
+    Returns (True, voltage) if safe to run heavy CloudSync upload (or sensor unreadable),
+    or (False, voltage) if 0 < voltage < bat20_volts.
+    """
+    hw_obj = hw if hw is not None else globals().get("mothbox_hw")
+    if hw_obj is None:
+        return True, -1.0
+    try:
+        pwr = hw_obj.read_power()
+        v = float(pwr.get("voltage_v", -1.0))
+        threshold = float(bat20_volts)
+        if 0.0 < v < threshold:
+            return False, v
+        return True, v
+    except Exception:
+        return True, -1.0
+
+
+def sync_ntp_and_rtc(cron_expression, utc_off, settings, skip_current_sync_window=True):
+    """
+    Synchronizes system clock via NTP (timedatectl/chronyc) and writes the
+    hardware RTC (sudo hwclock -w), then re-arms the RTC wakeup alarm in case
+    the system clock shifted.
+    """
+    try:
+        subprocess.run(["timedatectl", "set-ntp", "true"], check=False, timeout=10)
+    except Exception as e:
+        log_warn(f"[SYNC] timedatectl set-ntp warning: {e}")
+
+    try:
+        subprocess.run(["chronyc", "makestep"], check=False, capture_output=True, text=True, timeout=15)
+    except Exception:
+        pass
+
+    try:
+        time.sleep(2.0)
+        subprocess.run(["sudo", "hwclock", "-w"], check=False, timeout=15)
+        time.tzset()
+    except Exception as e:
+        log_warn(f"[SYNC] hwclock -w warning: {e}")
+
+    try:
+        next_epoch = calculate_next_event(
+            cron_expression,
+            utc_off,
+            settings=settings,
+            skip_current_sync_window=skip_current_sync_window,
+        )
+        clear_wakeup_alarm()
+        set_wakeup_alarm(next_epoch)
+        log_ok(f"[SYNC] Post-NTP RTC wakeup re-armed for: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(next_epoch))}")
+    except Exception as e:
+        log_warn(f"[SYNC] Could not re-arm RTC wakeup after NTP sync: {e}")
+
+
+def ensure_tailscaled_active():
+    """
+    Verifies tailscaled is active for remote SSH access; attempts to start it
+    with a warning if inactive. Returns True if active, False otherwise.
+    """
+    try:
+        r = subprocess.run(["systemctl", "is-active", "--quiet", "tailscaled"], check=False, timeout=10)
+        if r.returncode == 0:
+            log_ok("[SYNC] tailscaled service is active.")
+            return True
+        log_warn("[SYNC] tailscaled is not active -- attempting to start tailscaled...")
+        subprocess.run(["sudo", "systemctl", "start", "tailscaled"], check=False, timeout=20)
+        r2 = subprocess.run(["systemctl", "is-active", "--quiet", "tailscaled"], check=False, timeout=10)
+        if r2.returncode == 0:
+            log_ok("[SYNC] tailscaled started successfully.")
+            return True
+        log_warn("[SYNC] tailscaled failed to become active -- remote SSH may be unavailable.")
+        return False
+    except Exception as e:
+        log_warn(f"[SYNC] Could not verify tailscaled status: {e}")
+        return False
+
+
+def has_active_ssh_sessions(who_fn=None):
+    """Returns True if `who` reports any active login/SSH sessions."""
+    try:
+        if who_fn is not None:
+            out = who_fn()
+        else:
+            res = subprocess.run(["who"], capture_output=True, text=True, timeout=10)
+            out = res.stdout if res.returncode == 0 else ""
+        return bool(str(out or "").strip())
+    except Exception:
+        return False
+
+
+def wait_for_hold_awake_or_ssh(
+    base_deadline_epoch,
+    max_extension_s=2 * 3600,
+    increment_s=15 * 60,
+    hold_file="/tmp/mothbox_hold_awake",
+    sleep_fn=None,
+    who_fn=None,
+    now_fn=None,
+):
+    """
+    Before shutting down after SYNC, checks /tmp/mothbox_hold_awake and active
+    SSH sessions (`who`). Extends awake time in 15-minute increments up to a
+    +2 hour hard safety cap. Returns the number of extension increments waited.
+    """
+    _now = now_fn or time.time
+    _sleep = sleep_fn or time.sleep
+    hard_cap = float(base_deadline_epoch) + float(max_extension_s)
+    extensions = 0
+    while True:
+        hold_exists = os.path.exists(hold_file)
+        ssh_active = has_active_ssh_sessions(who_fn=who_fn)
+        if not hold_exists and not ssh_active:
+            break
+        now_t = float(_now())
+        if now_t >= hard_cap:
+            log_warn(f"[SYNC] Hold-awake/SSH hard safety cap (+{max_extension_s / 3600.0:.1f}h) reached -- proceeding to shutdown.")
+            break
+        step = min(float(increment_s), hard_cap - now_t)
+        if step <= 0:
+            break
+        extensions += 1
+        reasons = []
+        if hold_exists:
+            reasons.append(hold_file)
+        if ssh_active:
+            reasons.append("active SSH session(s)")
+        log_info(f"[SYNC] Extending wake by {step / 60.0:.1f} min (extension #{extensions}) due to: {', '.join(reasons)}.")
+        _sleep(step)
+    return extensions
+
+
+def run_sync_session(settings, cron_expression, utc_off, bat20_volts, hw=None):
+    """
+    Executes the daytime SYNC mode workflow:
+      - Keeps BOOT_LOCK present and pauses cron (`stopcron()`)
+      - Forces attract_off() and rail_12v(False)
+      - Writes mode="SYNC" to CONTROL_ROOT/mode.txt
+      - Brings up network per `network_interface` and waits up to 90s for connectivity
+      - Syncs NTP + hardware RTC (`hwclock -w`) and re-arms RTC wakeup
+      - Verifies `tailscaled` is active
+      - Guards heavy upload on `bat_20perVolts`
+      - Invokes CloudSync.py
+      - Honors /tmp/mothbox_hold_awake and `who` SSH sessions in 15-min increments (+2h cap)
+      - Calls run_shutdown_pi5(early_reason="sync_complete")
+    """
+    log_section("SYNC MODE -- Daytime Remote Sync")
+
+    # Ensure BOOT_LOCK stays present and cron is paused
+    try:
+        with open(BOOT_LOCK, "w") as f:
+            f.write("syncing\n")
+    except (PermissionError, OSError):
+        pass
+    stopcron()
+
+    # Keep attractor lights and 12V rail off
+    hw_obj = hw if hw is not None else globals().get("mothbox_hw")
+    if hw_obj is not None:
+        try:
+            hw_obj.attract_off()
+            hw_obj.rail_12v(False)
+        except Exception as e:
+            log_warn(f"[SYNC] Could not force lights/12V off via mothbox_hw: {e}")
+    else:
+        run_mode_script("/home/pi/Desktop/Mothbox/Attract_Off.py")
+
+    atomic_update_kv(os.path.join(CONTROL_ROOT, "mode.txt"), "mode", "SYNC")
+    log_ok("[SYNC] Mode set to SYNC; cron paused and capture locked out.")
+
+    iface_pref = settings.get("network_interface", "auto")
+    selected_iface = select_and_bring_up_network(iface_pref, carrier_wait_s=3)
+    log_info(f"[SYNC] Network interface selected: {selected_iface} (configured={iface_pref})")
+
+    connected = wait_for_network_connectivity(timeout_s=90)
+    if connected:
+        sync_ntp_and_rtc(cron_expression, utc_off, settings)
+    else:
+        log_warn("[SYNC] Proceeding without confirmed internet connectivity.")
+
+    ensure_tailscaled_active()
+
+    bat_ok, v_now = check_sync_battery_ok(bat20_volts, hw=hw_obj)
+    try:
+        sync_runtime = max(1, int(settings.get("sync_runtime", 90)))
+    except (ValueError, TypeError):
+        sync_runtime = 90
+
+    if not bat_ok:
+        log_warn(f"[SYNC] Battery voltage {v_now:.2f}V < bat_20perVolts ({bat20_volts:.2f}V) -- skipping heavy CloudSync upload.")
+    else:
+        cloudsync_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "CloudSync.py")
+        if os.path.exists(cloudsync_path):
+            log_info(f"[SYNC] Invoking CloudSync.py (sync_runtime={sync_runtime} min)...")
+            try:
+                res = subprocess.run(
+                    [sys.executable, cloudsync_path, "--sync-runtime", str(sync_runtime)],
+                    check=False,
+                    timeout=max(60, sync_runtime * 60),
+                )
+                if res.returncode == 0:
+                    log_ok("[SYNC] CloudSync.py completed successfully.")
+                else:
+                    log_warn(f"[SYNC] CloudSync.py exited with code {res.returncode}.")
+            except subprocess.TimeoutExpired:
+                log_warn(f"[SYNC] CloudSync.py exceeded {sync_runtime} min budget and was terminated.")
+            except Exception as e:
+                log_warn(f"[SYNC] Failed to run CloudSync.py: {e}")
+        else:
+            log_warn(f"[SYNC] CloudSync.py not found at {cloudsync_path} -- skipping cloud upload.")
+
+    wait_for_hold_awake_or_ssh(time.time(), max_extension_s=2 * 3600, increment_s=15 * 60)
+    run_shutdown_pi5(early_reason="sync_complete")
 
 
 def update_csv_setting(filename, setting_name, new_value):
@@ -2708,25 +3451,31 @@ if __name__ == "__main__":
         if rpiModel == 4:
             log_warn("Pi 4 not supported -- device cannot wake itself.")
 
+        # Normalize semicolons to commas for cron / schedule evaluation while preserving all settings keys
+        for key, value in settings.items():
+            if isinstance(value, str) and ";" in value:
+                settings[key] = value.replace(";", ",")
+        cron_source = (
+            switch_schedule
+            if use_switch_schedule
+            else {
+                "minute": settings.get("minute", "0"),
+                "hour": settings.get("hour", "20"),
+                "weekday": settings.get("weekday", "1,2,3,4,5,6,7"),
+            }
+        )
+        cron_expression = build_cron_expression(cron_source)
+
         if rpiModel == 5:
             # don't need to modify the hours to UTC like we do for pijuice
             # Build Cron expression
             # The cron expression is made of five fields. Each field can have the following values.
             # minute (0-59) |	hour (0 - 23)	|day of the month (1 - 31)	| month (1 - 12)	| day of the week (0 - 6)
 
-            # Loop through each key-value pair in the dictionary
-            for key, value in settings.items():
-                # Check if the value is a string and contains semicolons
-                if isinstance(value, str) and ";" in value:
-                    # Replace semicolons with commas
-                    settings[key] = value.replace(";", ",")
-            cron_source = switch_schedule if use_switch_schedule else settings
-            cron_expression = build_cron_expression(cron_source)
-
             log_info(f"Cron expression : {cron_expression}")
             log_info(f"UTC offset      : {utc_off}")
 
-            next_epoch_time = calculate_next_event(cron_expression, utc_off)
+            next_epoch_time = calculate_next_event(cron_expression, utc_off, settings=settings)
 
             # Clear existing wakeup alarm (assuming sudo access)
             clear_wakeup_alarm()
@@ -2794,7 +3543,18 @@ if __name__ == "__main__":
         # ----- Mode kills desktop mode for everything but DEBUG and PARTY
         configure_display_for_mode(mode)
 
-        configure_wifi_for_mode(mode, settings.get("enable_wifi", False))
+        _sched_check = switch_schedule if use_switch_schedule else settings
+        is_sync_candidate = (
+            mode == "ACTIVE"
+            and not is_now_in_schedule(_sched_check, runtime)
+            and is_now_in_sync_window(settings)
+        )
+        configure_wifi_for_mode(
+            mode,
+            settings.get("enable_wifi", False),
+            network_interface=settings.get("network_interface", "auto"),
+            defer_wifi_block=is_sync_candidate,
+        )
 
         log_section("CONFIGURATION -- WiFi Provisioning")
         handle_wifi_provisioning(settings.get("ssid", None), settings.get("wifipass", None), mode)
@@ -2864,6 +3624,11 @@ if __name__ == "__main__":
             if is_now_in_schedule(schedule_to_check, runtime):
                 now_is_in_schedule = 1
                 log_ok("Within schedule window -- staying awake.")
+            elif is_now_in_sync_window(settings):
+                now_is_in_schedule = 0
+                mode = "SYNC"
+                run_sync_session(settings, cron_expression, utc_off, bat20, hw=mothbox_hw)
+                quit()
             else:
                 now_is_in_schedule = 0
                 log_info("Outside schedule window -> entering STANDBY.")

@@ -1283,7 +1283,7 @@ def get_storage_info(path):
 if __name__ == "__main__":
     acquire_photo_lock()
     mode = read_control(CONTROL_ROOT / "mode.txt", "mode", "ACTIVE")
-    if mode in ("OFF", "STANDBY"):
+    if mode in ("OFF", "STANDBY", "SYNC"):
         print("Mothbox is in", mode, "mode, not taking photos")
         sys.exit(0)
 

@@ -42,6 +42,18 @@ bash /home/pi/Desktop/Mothbox/scripts/setup_new_image.sh --apply  # also fix con
 
 It verifies config.txt, the bootloader EEPROM keys that RTC wake depends on, i2c/spi/1-Wire/camera, Pillow's FreeType support and the Python modules, that every firmware file arrived, and which board the firmware detected. It exits non-zero if anything fails, so it can be run across a fleet.
 
+## Long-Term Remote Deployment (Solar + Starlink + CloudSync)
+
+For unattended multi-month field deployments with daily cloud backup and Tailscale SSH management:
+
+- **Remote settings profile**: [`remote_mothbox_settings.csv`](remote_mothbox_settings.csv) enables daily `SYNC` mode (`sync_enabled=True`, `sync_hour=12`, `sync_runtime=90`, `network_interface=auto`, `rclone_remote=gdrive:Mothbox`, `local_retention_days=5`, `disk_prune_threshold_pct=80`) alongside capture date bounds (`deploy_start_date`, `deploy_end_date`). Flash with `python3 flash_mothbox.py --csv remote_mothbox_settings.csv ...` (keeping `preferred_mothbox_settings.csv` as the default for standard local deployments).
+- **Cloud upload & verified pruning**: [`Mothbox_Unified/CloudSync.py`](Mothbox_Unified/CloudSync.py) syncs photos and logs via `rclone copy`, verifies remote copies with `rclone check --one-way` (size + hash) before deleting aged or disk-pressure folders, writes daily `health_YYYY-MM-DD.json`/`.txt` reports, and optionally pushes alerts to `notify_url`.
+- **Node provisioning & OTA tools**:
+  - [`tools/setup_remote_node.sh`](tools/setup_remote_node.sh): installs/configures `rclone`, `tailscale`, Pi 5 hardware watchdog (`RuntimeWatchdogSec=60s`), and `/etc/logrotate.d/mothbox`, plus GCP OAuth **"In production"** and Tailscale **"Disable key expiry"** checklists.
+  - [`Mothbox_Unified/scripts/hold_awake.sh`](Mothbox_Unified/scripts/hold_awake.sh): creates `/tmp/mothbox_hold_awake` to pause `SYNC` shutdown during interactive SSH maintenance (capped at +2 hours).
+  - [`Mothbox_Unified/scripts/remote_update.sh`](Mothbox_Unified/scripts/remote_update.sh): fast-forward `git` OTA updater with `py_compile` + `check_names.py` validation and automatic rollback.
+- **Secondary hardware architecture & 90-day solar power analysis**: see [`docs/remote_hardware_comparison.md`](docs/remote_hardware_comparison.md).
+
 ## How the unified firmware tells a Pro from a DIY
 
 Both builds are a Pi 5 with the Arducam 64MP OwlSight. Everything else on the GPIO differs, so `mothbox_hw.py` (the hardware abstraction layer) decides once per boot:

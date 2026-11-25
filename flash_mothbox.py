@@ -1132,9 +1132,9 @@ def flash_over_network(host, user=DEFAULT_USER, password=DEFAULT_PASS, csv_path=
         # Post-flash verification: remote python compile
         if not dry_run:
             log("Verifying remote python scripts syntax...")
-            res = manager.run_cmd("python3 -m py_compile /home/pi/Desktop/Mothbox/Scheduler.py /home/pi/Desktop/Mothbox/TakePhoto.py")
+            res = manager.run_cmd("python3 -m py_compile /home/pi/Desktop/Mothbox/Scheduler.py /home/pi/Desktop/Mothbox/TakePhoto.py /home/pi/Desktop/Mothbox/CloudSync.py")
             if res.returncode == 0:
-                log("Remote Python compilation verified (Scheduler.py, TakePhoto.py).", "OK")
+                log("Remote Python compilation verified (Scheduler.py, TakePhoto.py, CloudSync.py).", "OK")
             else:
                 log(f"Remote compile check returned error: {res.stderr}", "WARN")
 
