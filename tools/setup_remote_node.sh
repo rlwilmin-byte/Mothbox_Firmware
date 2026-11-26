@@ -84,6 +84,7 @@ fi
 # 4. Configure logrotate for Mothbox logs (copytruncate preserves open Tee handles)
 info "Step 4/5: Configuring logrotate ($LOGROTATE_CONF)..."
 LOGROTATE_CONTENT="/home/pi/Desktop/Mothbox/logs/*.log /home/pi/Desktop/Mothbox/logs/*_log.txt {
+    su root root
     weekly
     rotate 8
     compress
