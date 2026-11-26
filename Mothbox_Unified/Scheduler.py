@@ -2835,6 +2835,31 @@ def wait_for_hold_awake_or_ssh(
     return extensions
 
 
+def wait_until_sync_window_end(deadline_epoch, now_fn=None, sleep_fn=None, poll_s=30):
+    """
+    Keeps the SYNC SSH maintenance window open until `deadline_epoch` (start + sync_runtime).
+    Returns total seconds waited.
+    """
+    _now = now_fn or time.time
+    _sleep = sleep_fn or time.sleep
+    rem = float(deadline_epoch) - float(_now())
+    if rem <= 0:
+        return 0.0
+    log_info(
+        f"[SYNC] Keeping SSH maintenance window open for {rem / 60.0:.1f} more min "
+        f"(until {time.strftime('%H:%M:%S', time.localtime(deadline_epoch))})."
+    )
+    waited = 0.0
+    while True:
+        rem = float(deadline_epoch) - float(_now())
+        if rem <= 0:
+            break
+        step = min(float(poll_s), rem)
+        _sleep(step)
+        waited += step
+    return waited
+
+
 def run_sync_session(settings, cron_expression, utc_off, bat20_volts, hw=None):
     """
     Executes the daytime SYNC mode workflow:
@@ -2846,9 +2871,11 @@ def run_sync_session(settings, cron_expression, utc_off, bat20_volts, hw=None):
       - Verifies `tailscaled` is active
       - Guards heavy upload on `bat_20perVolts`
       - Invokes CloudSync.py
+      - Keeps SSH maintenance window open for `sync_runtime` when battery is OK
       - Honors /tmp/mothbox_hold_awake and `who` SSH sessions in 15-min increments (+2h cap)
       - Calls run_shutdown_pi5(early_reason="sync_complete")
     """
+    sync_start_epoch = time.time()
     log_section("SYNC MODE -- Daytime Remote Sync")
 
     # Ensure BOOT_LOCK stays present and cron is paused
@@ -2891,6 +2918,8 @@ def run_sync_session(settings, cron_expression, utc_off, bat20_volts, hw=None):
     except (ValueError, TypeError):
         sync_runtime = 90
 
+    sync_deadline = sync_start_epoch + (sync_runtime * 60)
+
     if not bat_ok:
         log_warn(f"[SYNC] Battery voltage {v_now:.2f}V < bat_20perVolts ({bat20_volts:.2f}V) -- skipping heavy CloudSync upload.")
     else:
@@ -2914,7 +2943,13 @@ def run_sync_session(settings, cron_expression, utc_off, bat20_volts, hw=None):
         else:
             log_warn(f"[SYNC] CloudSync.py not found at {cloudsync_path} -- skipping cloud upload.")
 
-    wait_for_hold_awake_or_ssh(time.time(), max_extension_s=2 * 3600, increment_s=15 * 60)
+        wait_until_sync_window_end(sync_deadline)
+
+    wait_for_hold_awake_or_ssh(
+        max(sync_deadline if bat_ok else time.time(), time.time()),
+        max_extension_s=2 * 3600,
+        increment_s=15 * 60,
+    )
     run_shutdown_pi5(early_reason="sync_complete")
 
 

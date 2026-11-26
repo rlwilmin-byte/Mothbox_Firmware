@@ -133,13 +133,17 @@ cat <<'CHECKLIST'
      rclone config
    - Choose `n` (New remote), name it `gdrive`, select `drive` (Google Drive).
    - Use your own Google Cloud Platform (GCP) OAuth Client ID & Secret.
+   - NOTE: `CloudSync.py` runs as `root` under Scheduler cron and automatically
+     checks `/root/.config/rclone/rclone.conf` first and then falls back to
+     `/home/pi/.config/rclone/rclone.conf`.
    - CRITICAL FOR 90-DAY DEPLOYMENT:
        In Google Cloud Console -> APIs & Services -> OAuth consent screen,
        publish the app status to **"In production"** (NOT "Testing").
        Apps left in "Testing" expire OAuth refresh tokens every 7 days,
        which will silently break unattended uploads after Week 1!
-   - Verify remote access:
+   - Verify remote access (both as `pi` and via `sudo` as `root`):
        rclone lsd gdrive:Mothbox
+       sudo rclone --config /home/pi/.config/rclone/rclone.conf lsd gdrive:Mothbox
 
 2. Authenticate Tailscale with Tailscale SSH enabled:
    Run:

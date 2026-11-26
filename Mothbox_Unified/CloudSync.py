@@ -84,6 +84,11 @@ LOCK_CANDIDATES = (
 
 SHUTDOWN_BUFFER_SECONDS = 10 * 60
 
+RCLONE_CONFIG_CANDIDATES = (
+    Path("/root/.config/rclone/rclone.conf"),
+    Path("/home/pi/.config/rclone/rclone.conf"),
+)
+
 RCLONE_COMMON_FLAGS = [
     "--transfers", "4",
     "--checkers", "8",
@@ -93,6 +98,30 @@ RCLONE_COMMON_FLAGS = [
     "--contimeout", "30s",
     "--stats-one-line",
 ]
+
+
+def _is_readable_file(path_obj):
+    try:
+        return path_obj.is_file() and os.access(path_obj, os.R_OK)
+    except OSError:
+        return False
+
+
+def resolve_rclone_config(env=None, candidates=None):
+    """
+    Resolve an explicit rclone.conf path when CloudSync runs as root via Scheduler cron
+    while an operator may have configured `rclone config` as user `pi`.
+    Returns None if no accessible candidate file exists so rclone uses its built-in default.
+    """
+    env_map = os.environ if env is None else env
+    env_cfg = (env_map.get("RCLONE_CONFIG") or "").strip()
+    if env_cfg and _is_readable_file(Path(env_cfg)):
+        return env_cfg
+    for candidate in (RCLONE_CONFIG_CANDIDATES if candidates is None else candidates):
+        p = Path(candidate)
+        if _is_readable_file(p):
+            return str(p)
+    return None
 
 PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".dng", ".raw", ".tif", ".tiff"}
 DAY_FOLDER_RE = re.compile(r"(\d{4}-\d{2}-\d{2})$")
@@ -576,9 +605,11 @@ def _parse_rclone_transferred(output_text):
         return None
 
 
-def build_rclone_copy_cmd(local_src, remote_dst, dry_run=False):
+def build_rclone_copy_cmd(local_src, remote_dst, dry_run=False, rclone_config=None):
     """Construct `rclone copy` command with required resilience flags (NEVER `move`)."""
     cmd = ["rclone", "copy", str(local_src), remote_dst] + list(RCLONE_COMMON_FLAGS)
+    if rclone_config:
+        cmd.extend(["--config", str(rclone_config)])
     if dry_run:
         cmd.append("--dry-run")
     return cmd
@@ -594,6 +625,7 @@ def sync_folders_and_logs(
     start_time=None,
     now_fn=None,
     run_fn=None,
+    rclone_config=None,
 ):
     """
     Sync discovered photo day-folders (newest first) and `/home/pi/Desktop/Mothbox/logs/`
@@ -630,7 +662,7 @@ def sync_folders_and_logs(
             skipped_due_to_budget.append(str(local_dir))
             continue
 
-        cmd = build_rclone_copy_cmd(local_dir, remote_dir, dry_run=dry_run)
+        cmd = build_rclone_copy_cmd(local_dir, remote_dir, dry_run=dry_run, rclone_config=rclone_config)
         print(f"[CloudSync] Syncing {local_dir} -> {remote_dir} (budget remaining: {remaining_s:.0f}s)")
         try:
             res = run_fn(
@@ -677,7 +709,7 @@ def sync_folders_and_logs(
         remaining_s = transfer_deadline - now_fn()
         if remaining_s > 0:
             remote_logs = f"{rclone_remote.rstrip('/')}/{box_name}/logs/"
-            cmd = build_rclone_copy_cmd(logs_path, remote_logs, dry_run=dry_run)
+            cmd = build_rclone_copy_cmd(logs_path, remote_logs, dry_run=dry_run, rclone_config=rclone_config)
             print(f"[CloudSync] Syncing logs {logs_path} -> {remote_logs}")
             try:
                 res = run_fn(cmd, capture_output=True, text=True, timeout=max(1.0, remaining_s))
@@ -705,7 +737,7 @@ def sync_folders_and_logs(
     }
 
 
-def verify_remote_folder(local_dir, remote_dir, run_fn=None, timeout_s=300):
+def verify_remote_folder(local_dir, remote_dir, run_fn=None, timeout_s=300, rclone_config=None):
     """
     Verify every file in `local_dir` matches `remote_dir` (size + hash) via
     `rclone check <local_dir> <remote_dir> --one-way`. Never passes `--size-only`.
@@ -714,6 +746,8 @@ def verify_remote_folder(local_dir, remote_dir, run_fn=None, timeout_s=300):
     if run_fn is None:
         run_fn = subprocess.run
     cmd = ["rclone", "check", str(local_dir), remote_dir, "--one-way"]
+    if rclone_config:
+        cmd.extend(["--config", str(rclone_config)])
     try:
         res = run_fn(cmd, capture_output=True, text=True, timeout=timeout_s)
         if res.returncode == 0:
@@ -739,6 +773,7 @@ def prune_verified_folders(
     run_fn=None,
     disk_usage_fn=None,
     delete_fn=None,
+    rclone_config=None,
 ):
     """
     Two-phase verified pruning:
@@ -776,7 +811,7 @@ def prune_verified_folders(
         if folder["date"] >= age_cutoff:
             continue
 
-        if verify_remote_folder(local_dir, folder["remote_dir"], run_fn=run_fn):
+        if verify_remote_folder(local_dir, folder["remote_dir"], run_fn=run_fn, rclone_config=rclone_config):
             if dry_run:
                 print(f"[CloudSync] [DRY-RUN] Verified aged folder eligible for prune: {local_dir}")
                 pruned_paths.append(str(local_dir))
@@ -818,7 +853,7 @@ def prune_verified_folders(
             if current_pct <= disk_prune_threshold_pct:
                 break
             local_dir = folder["path"]
-            if verify_remote_folder(local_dir, folder["remote_dir"], run_fn=run_fn):
+            if verify_remote_folder(local_dir, folder["remote_dir"], run_fn=run_fn, rclone_config=rclone_config):
                 if dry_run:
                     print(f"[CloudSync] [DRY-RUN] Verified disk-pressure prune candidate: {local_dir}")
                     pruned_paths.append(str(local_dir))
@@ -1155,7 +1190,7 @@ def generate_health_report(
     return report, json_path, txt_path
 
 
-def upload_health_files(json_path, txt_path, rclone_remote, box_name, dry_run=False, run_fn=None):
+def upload_health_files(json_path, txt_path, rclone_remote, box_name, dry_run=False, run_fn=None, rclone_config=None):
     """Upload daily health .json and .txt to `<rclone_remote>/<box_name>/health/` via rclone copy."""
     if run_fn is None:
         run_fn = subprocess.run
@@ -1165,7 +1200,7 @@ def upload_health_files(json_path, txt_path, rclone_remote, box_name, dry_run=Fa
         if file_path is None or not Path(file_path).exists():
             all_ok = False
             continue
-        cmd = build_rclone_copy_cmd(file_path, remote_health, dry_run=dry_run)
+        cmd = build_rclone_copy_cmd(file_path, remote_health, dry_run=dry_run, rclone_config=rclone_config)
         try:
             res = run_fn(cmd, capture_output=True, text=True, timeout=120)
             if res.returncode != 0:
@@ -1260,11 +1295,14 @@ def main(argv=None):
 
         box_name = resolve_box_name()
         rclone_remote = settings["rclone_remote"]
+        rclone_config = resolve_rclone_config()
         print(
             f"[CloudSync] Box={box_name} | Remote={rclone_remote} | "
             f"Runtime={settings['sync_runtime']}m | Retention={settings['local_retention_days']}d | "
             f"DiskThreshold={settings['disk_prune_threshold_pct']}% | DryRun={args.dry_run}"
         )
+        if rclone_config:
+            print(f"[CloudSync] Using rclone config: {rclone_config}")
 
         external_mounts = discover_external_mounts()
         day_folders = discover_day_folders(
@@ -1281,6 +1319,7 @@ def main(argv=None):
             sync_runtime_minutes=settings["sync_runtime"],
             logs_dir=LOG_DIR,
             dry_run=args.dry_run,
+            rclone_config=rclone_config,
         )
 
         prune_stats = prune_verified_folders(
@@ -1288,6 +1327,7 @@ def main(argv=None):
             local_retention_days=settings["local_retention_days"],
             disk_prune_threshold_pct=settings["disk_prune_threshold_pct"],
             dry_run=args.dry_run,
+            rclone_config=rclone_config,
         )
 
         report, json_path, txt_path = generate_health_report(
@@ -1311,6 +1351,7 @@ def main(argv=None):
             rclone_remote=rclone_remote,
             box_name=box_name,
             dry_run=args.dry_run,
+            rclone_config=rclone_config,
         )
 
         send_notification(settings.get("notify_url", ""), report)

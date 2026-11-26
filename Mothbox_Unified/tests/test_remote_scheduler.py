@@ -67,6 +67,7 @@ def _load_scheduler_scope(control_root, boot_lock=None):
         "ensure_tailscaled_active",
         "has_active_ssh_sessions",
         "wait_for_hold_awake_or_ssh",
+        "wait_until_sync_window_end",
         "run_sync_session",
         "atomic_write",
         "atomic_update_kv",
@@ -610,16 +611,48 @@ class TestSyncModeGuardsAndHoldAwake(unittest.TestCase):
         self.assertEqual(exts, 8)
         self.assertEqual(sum(slept), 7200.0)
 
+    def test_wait_until_sync_window_end_waits_until_deadline(self):
+        wait_window = self.scope["wait_until_sync_window_end"]
+        # Already elapsed -> returns 0 immediately without sleeping
+        slept_none = []
+        waited0 = wait_window(
+            1000.0,
+            now_fn=lambda: 1005.0,
+            sleep_fn=lambda s: slept_none.append(s),
+            poll_s=30,
+        )
+        self.assertEqual(waited0, 0.0)
+        self.assertEqual(slept_none, [])
+
+        # Remaining 75s with poll_s=30 -> sleeps 30, 30, 15
+        t_now = [1000.0]
+        slept = []
+
+        def fake_sleep(sec):
+            slept.append(sec)
+            t_now[0] += sec
+
+        waited = wait_window(
+            1075.0,
+            now_fn=lambda: t_now[0],
+            sleep_fn=fake_sleep,
+            poll_s=30,
+        )
+        self.assertEqual(slept, [30.0, 30.0, 15.0])
+        self.assertEqual(waited, 75.0)
+
     def test_run_sync_session_skips_upload_on_low_battery(self):
         run_sync = self.scope["run_sync_session"]
         hw = self.scope["mothbox_hw"]
         hw.read_power.return_value = {"voltage_v": 20.2}
         mock_shutdown = MagicMock()
+        mock_wait_window = MagicMock(return_value=0.0)
         self.scope["run_shutdown_pi5"] = mock_shutdown
         self.scope["wait_for_network_connectivity"] = MagicMock(return_value=True)
         self.scope["sync_ntp_and_rtc"] = MagicMock()
         self.scope["ensure_tailscaled_active"] = MagicMock(return_value=True)
         self.scope["select_and_bring_up_network"] = MagicMock(return_value="ethernet")
+        self.scope["wait_until_sync_window_end"] = mock_wait_window
         self.scope["wait_for_hold_awake_or_ssh"] = MagicMock(return_value=0)
 
         settings = {"network_interface": "auto", "sync_runtime": 90}
@@ -630,9 +663,10 @@ class TestSyncModeGuardsAndHoldAwake(unittest.TestCase):
         hw.attract_off.assert_called_once()
         hw.rail_12v.assert_called_once_with(False)
         self.assertEqual(self.scope["read_control"]("mode"), "SYNC")
-        # Ensure CloudSync.py was NOT invoked
+        # Ensure CloudSync.py was NOT invoked and low-battery skips full window wait
         called_cmds = [" ".join(map(str, c.args[0])) for c in self.scope["subprocess"].run.call_args_list if c.args]
         self.assertFalse(any("CloudSync.py" in c for c in called_cmds))
+        mock_wait_window.assert_not_called()
         mock_shutdown.assert_called_once_with(early_reason="sync_complete")
 
     def test_run_sync_session_invokes_cloudsync_when_battery_ok(self):
@@ -640,11 +674,13 @@ class TestSyncModeGuardsAndHoldAwake(unittest.TestCase):
         hw = self.scope["mothbox_hw"]
         hw.read_power.return_value = {"voltage_v": 23.4}
         mock_shutdown = MagicMock()
+        mock_wait_window = MagicMock(return_value=0.0)
         self.scope["run_shutdown_pi5"] = mock_shutdown
         self.scope["wait_for_network_connectivity"] = MagicMock(return_value=True)
         self.scope["sync_ntp_and_rtc"] = MagicMock()
         self.scope["ensure_tailscaled_active"] = MagicMock(return_value=True)
         self.scope["select_and_bring_up_network"] = MagicMock(return_value="wifi")
+        self.scope["wait_until_sync_window_end"] = mock_wait_window
         self.scope["wait_for_hold_awake_or_ssh"] = MagicMock(return_value=0)
 
         settings = {"network_interface": "auto", "sync_runtime": 90}
@@ -654,6 +690,7 @@ class TestSyncModeGuardsAndHoldAwake(unittest.TestCase):
 
         called_cmds = [" ".join(map(str, c.args[0])) for c in self.scope["subprocess"].run.call_args_list if c.args]
         self.assertTrue(any("CloudSync.py" in c for c in called_cmds))
+        mock_wait_window.assert_called_once()
         mock_shutdown.assert_called_once_with(early_reason="sync_complete")
 
     def test_run_shutdown_pi5_does_not_abort_in_sync_mode(self):

@@ -176,6 +176,68 @@ class TestCloudSyncDiscoveryAndSettings(unittest.TestCase):
             self.assertTrue(folders[0]["is_sd"])
             self.assertFalse(folders[1]["is_sd"])
 
+    def test_resolve_rclone_config_prefers_env_then_root_then_pi(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            env_cfg = t / "env.conf"
+            root_cfg = t / "root.conf"
+            pi_cfg = t / "pi.conf"
+            pi_cfg.write_text("[gdrive]\n", encoding="utf-8")
+
+            # Neither env nor root exists -> falls back to pi_cfg
+            self.assertEqual(
+                CloudSync.resolve_rclone_config(env={}, candidates=(root_cfg, pi_cfg)),
+                str(pi_cfg),
+            )
+            # Root exists -> prefers root over pi
+            root_cfg.write_text("[gdrive]\n", encoding="utf-8")
+            self.assertEqual(
+                CloudSync.resolve_rclone_config(env={}, candidates=(root_cfg, pi_cfg)),
+                str(root_cfg),
+            )
+            # Env RCLONE_CONFIG exists -> prefers env
+            env_cfg.write_text("[gdrive]\n", encoding="utf-8")
+            self.assertEqual(
+                CloudSync.resolve_rclone_config(env={"RCLONE_CONFIG": str(env_cfg)}, candidates=(root_cfg, pi_cfg)),
+                str(env_cfg),
+            )
+            # None exist -> returns None
+            self.assertIsNone(
+                CloudSync.resolve_rclone_config(env={}, candidates=(t / "missing1.conf", t / "missing2.conf"))
+            )
+            # PermissionError on inaccessible candidate (e.g. non-root statting /root) -> safely skipped
+            with patch("pathlib.Path.is_file", side_effect=[PermissionError("denied"), True]), \
+                 patch("os.access", return_value=True):
+                self.assertEqual(
+                    CloudSync.resolve_rclone_config(env={}, candidates=(Path("/root/x.conf"), pi_cfg)),
+                    str(pi_cfg),
+                )
+
+            # Command builders include --config only when rclone_config is provided
+            cmd_no_cfg = CloudSync.build_rclone_copy_cmd("/src", "gdrive:Mothbox/x/")
+            self.assertNotIn("--config", cmd_no_cfg)
+            cmd_with_cfg = CloudSync.build_rclone_copy_cmd("/src", "gdrive:Mothbox/x/", rclone_config=str(pi_cfg))
+            self.assertIn("--config", cmd_with_cfg)
+            idx = cmd_with_cfg.index("--config")
+            self.assertEqual(cmd_with_cfg[idx + 1], str(pi_cfg))
+
+            recorded = []
+            CloudSync.verify_remote_folder(
+                "/src",
+                "gdrive:Mothbox/x/",
+                run_fn=lambda cmd, **kw: recorded.append(cmd) or subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""),
+                rclone_config=str(pi_cfg),
+            )
+            self.assertIn("--config", recorded[0])
+            self.assertEqual(recorded[0][recorded[0].index("--config") + 1], str(pi_cfg))
+            CloudSync.verify_remote_folder(
+                "/src",
+                "gdrive:Mothbox/x/",
+                run_fn=lambda cmd, **kw: recorded.append(cmd) or subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""),
+                rclone_config=None,
+            )
+            self.assertNotIn("--config", recorded[1])
+
 
 class TestCloudSyncTransferAndBuffer(unittest.TestCase):
     def test_rclone_copy_exact_flags_never_move(self):
