@@ -53,6 +53,7 @@ For unattended multi-month field deployments with daily cloud backup and Tailsca
   - [`Mothbox_Unified/scripts/hold_awake.sh`](Mothbox_Unified/scripts/hold_awake.sh): creates `/tmp/mothbox_hold_awake` to pause `SYNC` shutdown during interactive SSH maintenance (capped at +2 hours).
   - [`Mothbox_Unified/scripts/remote_update.sh`](Mothbox_Unified/scripts/remote_update.sh): fast-forward `git` OTA updater with `py_compile` + `check_names.py` validation and automatic rollback.
 - **Secondary hardware architecture & 90-day solar power analysis**: see [`docs/remote_hardware_comparison.md`](docs/remote_hardware_comparison.md).
+- **Self-hosted `rclone` Google OAuth privacy notice** (for operators configuring a personal GCP OAuth client): see [`docs/RCLONE_OAUTH_PRIVACY.md`](docs/RCLONE_OAUTH_PRIVACY.md).
 
 ## How the unified firmware tells a Pro from a DIY
 
