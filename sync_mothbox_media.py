@@ -74,6 +74,17 @@ class TransferJob:
     file_count: int = 0
     zero_byte_count: int = 0
     total_bytes: int = 0
+    status_note: str = ""
+    already_uploaded_bytes: int = 0
+    matched_size_only_archive: bool = False
+
+
+@dataclasses.dataclass
+class DatastoreIndex:
+    # folder_name (<box>_YYYY-MM-DD) -> list of (unit_dir_name, category "photos"|"_processed", Path)
+    photo_dirs: Dict[str, List[Tuple[str, str, Path]]] = dataclasses.field(default_factory=dict)
+    # device_name -> list of (unit_dir_name, Path) sorted newest-first by snapshot name
+    log_dirs_by_device: Dict[str, List[Tuple[str, Path]]] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
@@ -699,38 +710,300 @@ def normalize_site_name(raw: str) -> str:
     return re.sub(r"\s+", "_", raw.strip())
 
 
+def build_datastore_index(dest_base: Path) -> DatastoreIndex:
+    """Index existing photos/, _processed*, and all logs/ snapshots across the datastore."""
+    index = DatastoreIndex()
+    if not dest_base.is_dir():
+        return index
+
+    for unit_dir in sorted(p for p in dest_base.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        unit_name = unit_dir.name
+        device_prefix = unit_name.split("_", 1)[0]
+
+        # 1. Active photos/<box>_YYYY-MM-DD folders
+        photos_root = unit_dir / "photos"
+        if photos_root.is_dir():
+            for pdir in sorted(p for p in photos_root.iterdir() if p.is_dir() and not p.name.startswith(".")):
+                index.photo_dirs.setdefault(pdir.name, []).append((unit_name, "photos", pdir))
+
+        # 2. Archived _processed* trees (pruned at dated folders so leaf JPEGs are never walked)
+        for proc_root in sorted(p for p in unit_dir.glob("_processed*") if p.is_dir()):
+            for dirpath, dirnames, _ in os.walk(proc_root):
+                rel = Path(dirpath).relative_to(proc_root)
+                rel_depth = 0 if rel == Path(".") else len(rel.parts)
+                kept: List[str] = []
+                for dname in sorted(dirnames):
+                    if dname.startswith(".") or re.match(r"^\d{2}_", dname):
+                        continue
+                    cand = Path(dirpath) / dname
+                    if DATE_DIR_RE.match(dname):
+                        index.photo_dirs.setdefault(dname, []).append((unit_name, "_processed", cand))
+                        continue  # Prune leaf photo folder
+                    if rel_depth < 3:
+                        kept.append(dname)
+                dirnames[:] = kept
+
+        # 3. All historical log snapshots (newest first)
+        logs_root = unit_dir / "logs"
+        if logs_root.is_dir():
+            snaps = sorted(
+                (p for p in logs_root.iterdir() if p.is_dir() and not p.name.startswith(".")),
+                key=lambda p: p.name,
+                reverse=True,
+            )
+            for snap in snaps:
+                index.log_dirs_by_device.setdefault(device_prefix, []).append((unit_name, snap))
+
+    return index
+
+
+def quick_match_source_against_dir(src: Path, cand_dst: Path) -> Tuple[int, int, int]:
+    """Return (matched_files, total_src_files, matched_bytes) checking exact size at relative path."""
+    if not cand_dst.is_dir():
+        return 0, 0, 0
+    matched = 0
+    total = 0
+    matched_bytes = 0
+    for dirpath, dirnames, filenames in os.walk(src):
+        dirnames[:] = [
+            d for d in sorted(dirnames)
+            if not d.startswith(".") and d != "System Volume Information"
+        ]
+        for fname in filenames:
+            if fname.startswith("."):
+                continue
+            src_file = Path(dirpath) / fname
+            try:
+                src_size = src_file.stat().st_size
+            except OSError:
+                continue
+            total += 1
+            dst_file = cand_dst / src_file.relative_to(src)
+            try:
+                dst_stat = dst_file.stat()
+            except OSError:
+                continue
+            if dst_file.is_file() and dst_stat.st_size == src_size:
+                matched += 1
+                matched_bytes += src_size
+    return matched, total, matched_bytes
+
+
+def is_rclone_size_identical(src: Path, dst: Path) -> bool:
+    """Return True if rclone check --one-way --size-only succeeds with 0 differences."""
+    chk = run_cmd(
+        ["rclone", "check", str(src), str(dst), "--one-way", "--size-only", "--quiet", *_exclude_args()]
+    )
+    return chk.returncode == 0
+
+
+def report_existing_uploads(
+    selected_sources: List[DiscoveredSource],
+    ds_index: DatastoreIndex,
+    dest_base: Path,
+    logger: TeeLogger,
+) -> None:
+    """Report which source photo/log folders already match existing data across WD2TB."""
+    logger.log("")
+    logger.log("Already-on-Datastore Pre-Check:")
+    logger.log("-" * 72)
+    for src_obj in selected_sources:
+        for job in src_obj.jobs:
+            if job.kind == "photos":
+                tname = Path(job.dst_rel).name
+                candidates = ds_index.photo_dirs.get(tname, [])
+                best_full: Optional[Tuple[int, int, Path]] = None
+                best_partial: Optional[Tuple[int, int, Path]] = None
+                for _, _, cand_path in candidates:
+                    matched, total, _ = quick_match_source_against_dir(job.src, cand_path)
+                    if total > 0 and matched == total:
+                        best_full = (matched, total, cand_path)
+                        break
+                    if matched > 0 and (best_partial is None or matched > best_partial[0]):
+                        best_partial = (matched, total, cand_path)
+                if best_full:
+                    rel_dst = best_full[2].relative_to(dest_base)
+                    logger.log(
+                        f"  [ALREADY UPLOADED] {tname} -> {rel_dst} "
+                        f"({best_full[0]}/{best_full[1]} files)"
+                    )
+                elif best_partial:
+                    rel_dst = best_partial[2].relative_to(dest_base)
+                    logger.log(
+                        f"  [PARTIAL MATCH]    {tname} -> {rel_dst} "
+                        f"({best_partial[0]}/{best_partial[1]} files)"
+                    )
+                else:
+                    logger.log(f"  [NEW]              {tname} (not yet on datastore)")
+            else:
+                matched_snap: Optional[Path] = None
+                for _, snap_path in ds_index.log_dirs_by_device.get(job.device, []):
+                    matched, total, _ = quick_match_source_against_dir(job.src, snap_path)
+                    if total > 0 and matched == total and is_rclone_size_identical(job.src, snap_path):
+                        matched_snap = snap_path
+                        break
+                if matched_snap:
+                    rel_dst = matched_snap.relative_to(dest_base)
+                    logger.log(
+                        f"  [ALREADY UPLOADED] logs ({job.device}) -> {rel_dst} "
+                        f"({job.file_count}/{job.file_count} files)"
+                    )
+                else:
+                    logger.log(
+                        f"  [NEW / UPDATED]    logs ({job.device}) (no identical snapshot on datastore)"
+                    )
+    logger.log("-" * 72)
+
+
 def resolve_job_destinations(
     selected_sources: List[DiscoveredSource],
     device_site_map: Dict[str, str],
     dest_base: Path,
     timestamp: str,
+    ds_index: DatastoreIndex,
+    auto_yes: bool,
+    logger: TeeLogger,
 ) -> Tuple[List[TransferJob], List[Tuple[Path, Path]]]:
-    """Resolve destination paths matching WD2TB/Mothbox/<device>_<site>/ schema."""
+    """Resolve destination paths matching WD2TB/Mothbox/<device>_<site>/ schema with duplicate checks."""
     all_jobs: List[TransferJob] = []
     sd_config_snapshots: List[Tuple[Path, Path]] = []
 
+    # First pass: resolve all photo jobs (same-site photos/, same-site _processed*, cross-site)
+    log_jobs_pending: List[Tuple[DiscoveredSource, TransferJob]] = []
+    units_receiving_new_photos: Set[str] = set()
+
     for src_obj in selected_sources:
         for job in src_obj.jobs:
+            if job.kind == "logs":
+                log_jobs_pending.append((src_obj, job))
+                continue
+
             site = device_site_map[job.device]
-            unit_dir = dest_base / f"{job.device}_{site}"
-            if job.kind == "photos":
-                job.dst = unit_dir / job.dst_rel
-            else:
-                logs_base = unit_dir / "logs"
-                suffix = job.source_type
-                target_log_dir = logs_base / f"{timestamp}_{suffix}"
-                if logs_base.is_dir():
-                    matches = sorted(p for p in logs_base.glob(f"*_{suffix}") if p.is_dir())
-                    if matches:
-                        latest = matches[-1]
-                        if is_rclone_identical(job.src, latest):
-                            target_log_dir = latest
+            target_unit = f"{job.device}_{site}"
+            unit_dir = dest_base / target_unit
+            tname = Path(job.dst_rel).name
+            same_dir = unit_dir / job.dst_rel
+            candidates = ds_index.photo_dirs.get(tname, [])
+
+            # 1. Check same-site photos/<tname>
+            if same_dir.is_dir():
+                matched, total, matched_bytes = quick_match_source_against_dir(job.src, same_dir)
+                if total > 0 and matched == total:
+                    if is_rclone_identical(job.src, same_dir):
+                        job.dst = same_dir
+                        job.skip_copy = True
+                        job.already_uploaded_bytes = job.total_bytes
+                        job.status_note = f"[already uploaded ({total}/{total} files), skip copy]"
+                    elif is_rclone_size_identical(job.src, same_dir):
+                        job.dst = same_dir
+                        job.skip_copy = True
+                        job.matched_size_only_archive = True
+                        job.already_uploaded_bytes = job.total_bytes
+                        job.status_note = f"[already uploaded ({total}/{total} files, size-verified), skip copy]"
+                elif matched > 0:
+                    job.dst = same_dir
+                    job.already_uploaded_bytes = matched_bytes
+                    job.status_note = f"[partial: {matched}/{total} already uploaded, copying {total - matched} new]"
+
+            # 2. Check same-site _processed* archives
+            if not job.skip_copy and job.dst is None:
+                for u_name, cat, cand_path in candidates:
+                    if u_name == target_unit and cat == "_processed":
+                        matched, total, _ = quick_match_source_against_dir(job.src, cand_path)
+                        if total > 0 and matched == total and is_rclone_size_identical(job.src, cand_path):
+                            job.dst = cand_path
                             job.skip_copy = True
-                job.dst = target_log_dir
-                if job.source_type == "sd" and not job.skip_copy:
-                    sd_config_snapshots.append((src_obj.mountpoint, target_log_dir))
+                            job.matched_size_only_archive = True
+                            job.already_uploaded_bytes = job.total_bytes
+                            rel_dst = cand_path.relative_to(dest_base)
+                            job.status_note = f"[already archived in {rel_dst}, skip copy]"
+                            break
+
+            # 3. Check cross-site photos/ or _processed*
+            if not job.skip_copy and job.dst is None:
+                for u_name, _, cand_path in candidates:
+                    if u_name != target_unit:
+                        matched, total, _ = quick_match_source_against_dir(job.src, cand_path)
+                        if total > 0 and matched == total and is_rclone_size_identical(job.src, cand_path):
+                            rel_dst = cand_path.relative_to(dest_base)
+                            if auto_yes:
+                                reuse = True
+                            else:
+                                ans = input(
+                                    f"\n  {tname} is already 100% uploaded at {rel_dst}.\n"
+                                    f"  Reuse existing copy instead of duplicating into {target_unit}? [Y/n]: "
+                                ).strip().lower()
+                                reuse = ans in ("", "y", "yes")
+                            if reuse:
+                                job.dst = cand_path
+                                job.skip_copy = True
+                                job.matched_size_only_archive = True
+                                job.already_uploaded_bytes = job.total_bytes
+                                job.status_note = f"[already in {rel_dst}, skip duplicate]"
+                                break
+
+            if job.dst is None:
+                job.dst = same_dir
+            if not job.skip_copy:
+                units_receiving_new_photos.add(target_unit)
             all_jobs.append(job)
 
+    # Second pass: resolve log jobs across ALL historical snapshots
+    for src_obj, job in log_jobs_pending:
+        site = device_site_map[job.device]
+        target_unit = f"{job.device}_{site}"
+        unit_dir = dest_base / target_unit
+        logs_base = unit_dir / "logs"
+        suffix = job.source_type
+        target_log_dir = logs_base / f"{timestamp}_{suffix}"
+        device_snaps = ds_index.log_dirs_by_device.get(job.device, [])
+
+        # 1. Same-site historical log snapshots (newest first, any suffix)
+        for u_name, snap_dir in device_snaps:
+            if u_name != target_unit:
+                continue
+            matched, total, _ = quick_match_source_against_dir(job.src, snap_dir)
+            if total > 0 and matched == total:
+                if is_rclone_identical(job.src, snap_dir):
+                    job.dst = snap_dir
+                    job.skip_copy = True
+                    job.already_uploaded_bytes = job.total_bytes
+                    job.status_note = f"[already uploaded in logs/{snap_dir.name}, skip copy]"
+                    break
+                if is_rclone_size_identical(job.src, snap_dir):
+                    job.dst = snap_dir
+                    job.skip_copy = True
+                    job.matched_size_only_archive = True
+                    job.already_uploaded_bytes = job.total_bytes
+                    job.status_note = f"[already uploaded in logs/{snap_dir.name} (size-verified), skip copy]"
+                    break
+
+        # 2. Cross-site historical log snapshots
+        if not job.skip_copy:
+            for u_name, snap_dir in device_snaps:
+                if u_name == target_unit:
+                    continue
+                matched, total, _ = quick_match_source_against_dir(job.src, snap_dir)
+                if total > 0 and matched == total and is_rclone_size_identical(job.src, snap_dir):
+                    rel_dst = snap_dir.relative_to(dest_base)
+                    if target_unit not in units_receiving_new_photos:
+                        job.dst = snap_dir
+                        job.skip_copy = True
+                        job.matched_size_only_archive = True
+                        job.already_uploaded_bytes = job.total_bytes
+                        job.status_note = f"[already in {rel_dst}, skip duplicate]"
+                    else:
+                        job.status_note = f"[note: also matches {rel_dst}]"
+                    break
+
+        if job.dst is None:
+            job.dst = target_log_dir
+        if job.source_type == "sd" and not job.skip_copy:
+            sd_config_snapshots.append((src_obj.mountpoint, job.dst))
+        all_jobs.append(job)
+
+    # Preserve deterministic order (logs before photos per source)
+    all_jobs.sort(key=lambda j: (0 if j.kind == "logs" else 1, j.tag))
     return all_jobs, sd_config_snapshots
 
 
@@ -823,8 +1096,8 @@ def verify_job(
             f"matched={matched}, missing={missing}, errors={errs}, non_match={non_match}"
         )
 
-    # Gate 2b: Timestamp check when not in --checksum mode
-    if not use_checksum:
+    # Gate 2b: Timestamp check when not in --checksum mode (skip for size-verified archives)
+    if not use_checksum and not job.matched_size_only_archive:
         ts_res = run_cmd(
             [
                 "rclone",
@@ -1086,6 +1359,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             logger.log("No media selected. Exiting.")
             return 0
 
+        ds_index = build_datastore_index(dest_base)
+        report_existing_uploads(selected, ds_index, dest_base, logger)
+
         # Resolve site per detected device
         device_dates: Dict[str, List[str]] = {}
         for src in selected:
@@ -1105,6 +1381,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             device_site_map=device_site_map,
             dest_base=dest_base,
             timestamp=timestamp,
+            ds_index=ds_index,
+            auto_yes=args.yes,
+            logger=logger,
         )
 
         # Space check
@@ -1113,15 +1392,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         total_zero = sum(j.zero_byte_count for j in jobs if j.kind == "photos")
         total_bytes = sum(j.total_bytes for j in jobs if not j.skip_copy)
 
-        est_new_bytes = 0
-        for job in jobs:
-            if job.skip_copy:
-                continue
-            dst_bytes = 0
-            if job.dst and job.dst.is_dir():
-                _, _, dst_bytes = catalog_tree(job.dst)
-            if job.total_bytes > dst_bytes:
-                est_new_bytes += job.total_bytes - dst_bytes
+        est_new_bytes = sum(
+            max(0, j.total_bytes - j.already_uploaded_bytes)
+            for j in jobs
+            if not j.skip_copy
+        )
 
         dest_avail = shutil.disk_usage(dest_mount).free
         if est_new_bytes > dest_avail:
@@ -1160,7 +1435,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         logger.log("-" * 72)
         for idx, job in enumerate(jobs, start=1):
-            skip_note = " [up-to-date, skip copy]" if job.skip_copy else ""
+            if job.status_note:
+                skip_note = f" {job.status_note}"
+            elif job.skip_copy:
+                skip_note = " [up-to-date, skip copy]"
+            else:
+                skip_note = ""
             logger.log(
                 f"  [{idx:2d}] ({job.source_type} {job.kind:<6}) {job.src}\n"
                 f"       ==> {job.dst}{skip_note}"
@@ -1218,9 +1498,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         # Phase 2: 3-Gate Verification
         logger.log("\n=== [2/3] Verifying every transferred file ===")
+        jobs_by_unit: Dict[str, List[TransferJob]] = {}
         for job in jobs:
-            site = device_site_map[job.device]
-            report_dir = dest_base / f"{job.device}_{site}" / "backup_reports" / timestamp
+            assert job.dst is not None
+            try:
+                unit_name = job.dst.relative_to(dest_base).parts[0]
+            except ValueError:
+                unit_name = f"{job.device}_{device_site_map[job.device]}"
+            jobs_by_unit.setdefault(unit_name, []).append(job)
+            report_dir = dest_base / unit_name / "backup_reports" / timestamp
             verify_job(job, report_dir, use_checksum=args.checksum, logger=logger)
 
         for mnt, log_dst in sd_snapshots:
@@ -1234,18 +1520,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         else:
             purge_status = purge_verified_sources(selected, sd_backedup_writable, logger)
 
-        # Write per-device backup summary reports
+        # Write per-unit backup summary reports
         dest_free_after = format_bytes(shutil.disk_usage(dest_mount).free)
-        for dev in sorted(device_site_map):
-            site = device_site_map[dev]
-            unit_dir = dest_base / f"{dev}_{site}"
+        for unit_name in sorted(jobs_by_unit):
+            unit_dir = dest_base / unit_name
             report_dir = unit_dir / "backup_reports" / timestamp
             report_dir.mkdir(parents=True, exist_ok=True)
             summary_path = report_dir / "backup_summary.txt"
             lines = [
                 "",
                 "=" * 72,
-                f"  MOTHBOX SYNC COMPLETE ({dev} @ {site})",
+                f"  MOTHBOX SYNC COMPLETE ({unit_name})",
                 "=" * 72,
                 f"  Timestamp       : {timestamp}",
                 f"  Destination     : {unit_dir}",
@@ -1254,9 +1539,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 f"  Audit Reports   : {report_dir}",
                 "  Jobs Verified   :",
             ]
-            for job in jobs:
-                if job.device == dev:
-                    lines.append(f"    - [{job.source_type} {job.kind}] {job.src} -> {job.dst}")
+            for job in jobs_by_unit[unit_name]:
+                lines.append(f"    - [{job.source_type} {job.kind}] {job.src} -> {job.dst}")
             lines.append("=" * 72)
             text = "\n".join(lines) + "\n"
             summary_path.write_text(text, encoding="utf-8")
