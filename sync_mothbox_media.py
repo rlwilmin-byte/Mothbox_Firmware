@@ -35,7 +35,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple, Union
 
 KNOWN_LOCATIONS = ["Selwyn", "Kosciuszko", "Glenhare"]
 KNOWN_DEVICES = ["wittyBee", "webbedPavo", "jumpChucla"]
@@ -1123,6 +1123,8 @@ def resolve_job_destinations(
                             + ("" if ident else " (size-verified)")
                             + ", skip copy]"
                         )
+                        if job.source_type == "sd" and not (snap_dir / "config_snapshot" / "state").is_dir():
+                            sd_config_snapshots.append((src_obj.mountpoint, snap_dir))
                         all_jobs.append(job)
                     else:
                         # Photos went to an overflow store that doesn't have these logs yet
@@ -1355,13 +1357,15 @@ def verify_job(
     )
 
 
-def _copy_file_exfat_safe(src: Path, dst: Path) -> None:
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(src, dst)
+def _copy_file_exfat_safe(src: Union[str, os.PathLike], dst: Union[str, os.PathLike]) -> str:
+    dst_path = Path(dst)
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, dst_path)
     try:
-        shutil.copystat(src, dst)
+        shutil.copystat(src, dst_path)
     except OSError:
         pass
+    return str(dst_path)
 
 
 def copy_sd_config_snapshot(mountpoint: Path, log_dst: Path) -> None:
