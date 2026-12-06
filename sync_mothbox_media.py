@@ -1409,8 +1409,8 @@ def check_purge_permissions(sources: Sequence[DiscoveredSource]) -> Tuple[bool, 
                 ):
                     sd_backedup_writable = False
                     warnings.append(
-                        f"Note: {sd_backedup} is not user-writable (root-owned); "
-                        "it will be skipped during non-root cleanup."
+                        f"Note: {sd_backedup} contains root-owned entries; "
+                        "will use sudo during post-verify cleanup."
                     )
     return sd_backedup_writable, warnings
 
@@ -1441,15 +1441,35 @@ def purge_verified_sources(
                 os.sync()
                 status_lines.append(f"SD [{src.label}]: purged photos/")
 
-            if src.sd_backedup_purge_items and sd_backedup_writable:
-                logger.log(f"Purging verified SD photos_backedup/: {src.root_path / 'photos_backedup'}")
-                for item in src.sd_backedup_purge_items:
-                    if item.is_dir():
-                        shutil.rmtree(item)
-                    elif item.exists():
-                        item.unlink()
-                os.sync()
-                status_lines.append(f"SD [{src.label}]: purged photos_backedup/")
+            if src.sd_backedup_purge_items:
+                sd_backedup = src.root_path / "photos_backedup"
+                if sd_backedup_writable:
+                    logger.log(f"Purging verified SD photos_backedup/: {sd_backedup}")
+                    for item in src.sd_backedup_purge_items:
+                        if item.is_dir():
+                            shutil.rmtree(item)
+                        elif item.exists():
+                            item.unlink()
+                    os.sync()
+                    status_lines.append(f"SD [{src.label}]: purged photos_backedup/")
+                else:
+                    logger.log(f"Purging root-owned SD photos_backedup/ via sudo: {sd_backedup}")
+                    targets = [str(item) for item in src.sd_backedup_purge_items if item.exists()]
+                    if targets:
+                        rc = subprocess.run(["sudo", "-n", "rm", "-rf", "--", *targets]).returncode
+                        if rc != 0 and sys.stdin.isatty():
+                            rc = subprocess.run(["sudo", "rm", "-rf", "--", *targets]).returncode
+                        remaining = [p for p in src.sd_backedup_purge_items if p.exists()]
+                        if rc == 0 and not remaining:
+                            os.sync()
+                            status_lines.append(f"SD [{src.label}]: purged photos_backedup/ (via sudo)")
+                        else:
+                            logger.log(
+                                f"WARNING: Could not purge root-owned {sd_backedup} (rc={rc}); "
+                                "re-run cleanup with sudo.",
+                                stream=sys.stderr,
+                            )
+                            status_lines.append(f"SD [{src.label}]: skipped root-owned photos_backedup/")
 
             sd_logs = src.root_path / "logs"
             if sd_logs.is_dir():
