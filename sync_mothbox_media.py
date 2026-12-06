@@ -39,7 +39,7 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 KNOWN_LOCATIONS = ["Selwyn", "Kosciuszko", "Glenhare"]
 KNOWN_DEVICES = ["wittyBee", "webbedPavo", "jumpChucla"]
-PREFERRED_DEST_LABELS = ["WD2TB", "Elements"]
+PREFERRED_DEST_LABELS = ["WD2TB", "2-TB-WD", "Elements"]
 EXCLUDED_PATTERNS = [".Trash*", "System Volume Information", ".*"]
 DATE_DIR_RE = re.compile(r"^(?P<box>.+?)_(?P<date>\d{4}-\d{2}-\d{2})(?:_.*)?$")
 
@@ -62,6 +62,15 @@ class BlockDevice:
 
 
 @dataclasses.dataclass
+class DatastoreTarget:
+    label: str
+    role: str           # "primary" | "overflow"
+    dest_base: Path
+    mount_root: Path
+    free_bytes: int
+
+
+@dataclasses.dataclass
 class TransferJob:
     kind: str           # "photos" | "logs"
     source_type: str    # "usb" | "sd"
@@ -69,6 +78,7 @@ class TransferJob:
     src: Path
     dst_rel: str        # e.g. "photos/jumpChucla_2026-10-13" or "PENDING_LOGS"
     dst: Optional[Path] = None
+    target_store: Optional[DatastoreTarget] = None
     tag: str = ""
     skip_copy: bool = False
     file_count: int = 0
@@ -81,10 +91,10 @@ class TransferJob:
 
 @dataclasses.dataclass
 class DatastoreIndex:
-    # folder_name (<box>_YYYY-MM-DD) -> list of (unit_dir_name, category "photos"|"_processed", Path)
-    photo_dirs: Dict[str, List[Tuple[str, str, Path]]] = dataclasses.field(default_factory=dict)
-    # device_name -> list of (unit_dir_name, Path) sorted newest-first by snapshot name
-    log_dirs_by_device: Dict[str, List[Tuple[str, Path]]] = dataclasses.field(default_factory=dict)
+    # folder_name (<box>_YYYY-MM-DD) -> list of (DatastoreTarget, unit_dir_name, category "photos"|"_processed", Path)
+    photo_dirs: Dict[str, List[Tuple[DatastoreTarget, str, str, Path]]] = dataclasses.field(default_factory=dict)
+    # device_name -> list of (DatastoreTarget, unit_dir_name, Path) sorted newest-first by snapshot name
+    log_dirs_by_device: Dict[str, List[Tuple[DatastoreTarget, str, Path]]] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass
@@ -324,8 +334,17 @@ def detect_device_from_sd(sd_mothbox: Path, mountpoint: Path) -> Optional[str]:
     return None
 
 
-def find_or_mount_datastore(explicit_dest: Optional[str], logger: TeeLogger) -> Tuple[Path, Path]:
-    """Locate or mount the 2TB Mothbox datastore (WD2TB / Elements). Returns (dest_base, mount_root)."""
+def _datastore_subdir_for_label(label: str) -> str:
+    return "mothbox" if label == "Elements" else "Mothbox"
+
+
+def discover_datastores(
+    explicit_dest: Optional[str],
+    prefer_overflow: bool,
+    dry_run: bool,
+    logger: TeeLogger,
+) -> List[DatastoreTarget]:
+    """Locate or mount primary and overflow Mothbox datastores (WD2TB, 2-TB-WD, Elements)."""
     if explicit_dest:
         dest_base = Path(explicit_dest).expanduser().resolve()
         mount_root = find_mountpoint(dest_base)
@@ -333,31 +352,93 @@ def find_or_mount_datastore(explicit_dest: Optional[str], logger: TeeLogger) -> 
             raise RuntimeError(
                 f"Destination '{dest_base}' resolves to '/' instead of a mounted external drive."
             )
-        return dest_base, mount_root
+        if not dry_run:
+            dest_base.mkdir(parents=True, exist_ok=True)
+        return [
+            DatastoreTarget(
+                label=mount_root.name or "custom",
+                role="primary",
+                dest_base=dest_base,
+                mount_root=mount_root,
+                free_bytes=shutil.disk_usage(mount_root).free,
+            )
+        ]
 
     devices = list_block_devices()
-    # First look for already mounted preferred labels
+    found: List[DatastoreTarget] = []
+    seen_mounts: Set[Path] = set()
+
     for label in PREFERRED_DEST_LABELS:
+        # 1. Mounted partitions matching label
         for blk in devices:
             if blk.label == label and blk.mountpoint:
-                mount_root = Path(blk.mountpoint)
-                dest_base = mount_root / "Mothbox" if label == "WD2TB" else mount_root / "mothbox"
-                return dest_base, mount_root
-
-    # Next look for unmounted preferred labels and mount automatically
-    for label in PREFERRED_DEST_LABELS:
+                mnt = Path(blk.mountpoint)
+                if mnt not in seen_mounts:
+                    seen_mounts.add(mnt)
+                    dest_base = mnt / _datastore_subdir_for_label(label)
+                    found.append(
+                        DatastoreTarget(
+                            label=label,
+                            role="pending",
+                            dest_base=dest_base,
+                            mount_root=mnt,
+                            free_bytes=shutil.disk_usage(mnt).free,
+                        )
+                    )
+        # 2. Unmounted partitions matching label (auto-mount)
         for blk in devices:
             if blk.label == label and not blk.mountpoint:
                 logger.log(f"Mounting datastore {blk.label} ({blk.path})...")
                 mounted = udisks_mount(blk.path)
-                if mounted:
-                    dest_base = mounted / "Mothbox" if label == "WD2TB" else mounted / "mothbox"
-                    return dest_base, mounted
+                if mounted and mounted not in seen_mounts:
+                    seen_mounts.add(mounted)
+                    dest_base = mounted / _datastore_subdir_for_label(label)
+                    found.append(
+                        DatastoreTarget(
+                            label=label,
+                            role="pending",
+                            dest_base=dest_base,
+                            mount_root=mounted,
+                            free_bytes=shutil.disk_usage(mounted).free,
+                        )
+                    )
 
-    raise RuntimeError(
-        "Could not find or mount datastore labeled 'WD2TB' or 'Elements'. "
-        "Connect the 2TB drive or pass --dest <path>."
-    )
+    # 3. Explicit fallback mount paths for 2-TB-WD / WD2TB
+    user = getpass.getuser()
+    for label in ("WD2TB", "2-TB-WD"):
+        for base in (Path(f"/run/media/{user}/{label}"), Path(f"/media/{user}/{label}")):
+            if base.is_dir():
+                mnt = find_mountpoint(base)
+                if mnt != Path("/") and mnt not in seen_mounts:
+                    seen_mounts.add(mnt)
+                    dest_base = base / _datastore_subdir_for_label(label)
+                    found.append(
+                        DatastoreTarget(
+                            label=label,
+                            role="pending",
+                            dest_base=dest_base,
+                            mount_root=mnt,
+                            free_bytes=shutil.disk_usage(mnt).free,
+                        )
+                    )
+
+    if not found:
+        raise RuntimeError(
+            "Could not find or mount any datastore labeled 'WD2TB', '2-TB-WD', or 'Elements'. "
+            "Connect a datastore drive or pass --dest <path>."
+        )
+
+    if prefer_overflow:
+        overflow_first = [s for s in found if s.label == "2-TB-WD"]
+        others = [s for s in found if s.label != "2-TB-WD"]
+        found = overflow_first + others
+
+    for idx, store in enumerate(found):
+        store.role = "primary" if idx == 0 else "overflow"
+        if not dry_run:
+            store.dest_base.mkdir(parents=True, exist_ok=True)
+
+    return found
 
 
 def inspect_usb_mount(mountpoint: Path, dev_path: str, label: str) -> Optional[DiscoveredSource]:
@@ -541,7 +622,7 @@ def inspect_sd_mount(mountpoint: Path, dev_path: str, label: str) -> Optional[Di
 
 
 def scan_mothbox_sources(
-    dest_mount: Path,
+    dest_mounts: Set[Path],
     explicit_source: Optional[str],
     mount_unmounted: bool,
     logger: TeeLogger,
@@ -581,7 +662,7 @@ def scan_mothbox_sources(
 
         if blk.mountpoint:
             mnt = Path(blk.mountpoint)
-            if mnt == dest_mount or mnt in seen_mounts:
+            if mnt in dest_mounts or mnt in seen_mounts:
                 continue
             seen_mounts.add(mnt)
             if blk.label == "bootfs":
@@ -601,9 +682,9 @@ def scan_mothbox_sources(
         if not base.is_dir():
             continue
         for entry in sorted(base.iterdir()):
-            if not entry.is_dir() or entry in seen_mounts or entry == dest_mount:
+            if not entry.is_dir() or entry in seen_mounts or entry in dest_mounts:
                 continue
-            if entry.name == "bootfs":
+            if entry.name == "bootfs" or entry.name in PREFERRED_DEST_LABELS:
                 continue
             seen_mounts.add(entry)
             found = inspect_usb_mount(entry, str(entry), entry.name) or inspect_sd_mount(
@@ -616,7 +697,7 @@ def scan_mothbox_sources(
         for blk in unmounted_candidates:
             logger.log(f"Mounting candidate partition {blk.path} ({blk.label or blk.fstype})...")
             mnt = udisks_mount(blk.path)
-            if mnt and mnt != dest_mount and mnt not in seen_mounts:
+            if mnt and mnt not in dest_mounts and mnt not in seen_mounts:
                 seen_mounts.add(mnt)
                 found = inspect_usb_mount(mnt, blk.path, blk.label) or inspect_sd_mount(
                     mnt, blk.path, blk.label
@@ -710,49 +791,51 @@ def normalize_site_name(raw: str) -> str:
     return re.sub(r"\s+", "_", raw.strip())
 
 
-def build_datastore_index(dest_base: Path) -> DatastoreIndex:
-    """Index existing photos/, _processed*, and all logs/ snapshots across the datastore."""
+def build_datastore_index(datastores: Sequence[DatastoreTarget]) -> DatastoreIndex:
+    """Index existing photos/, _processed*, and all logs/ snapshots across all connected datastores."""
     index = DatastoreIndex()
-    if not dest_base.is_dir():
-        return index
+    for store in datastores:
+        dest_base = store.dest_base
+        if not dest_base.is_dir():
+            continue
 
-    for unit_dir in sorted(p for p in dest_base.iterdir() if p.is_dir() and not p.name.startswith(".")):
-        unit_name = unit_dir.name
-        device_prefix = unit_name.split("_", 1)[0]
+        for unit_dir in sorted(p for p in dest_base.iterdir() if p.is_dir() and not p.name.startswith(".")):
+            unit_name = unit_dir.name
+            device_prefix = unit_name.split("_", 1)[0]
 
-        # 1. Active photos/<box>_YYYY-MM-DD folders
-        photos_root = unit_dir / "photos"
-        if photos_root.is_dir():
-            for pdir in sorted(p for p in photos_root.iterdir() if p.is_dir() and not p.name.startswith(".")):
-                index.photo_dirs.setdefault(pdir.name, []).append((unit_name, "photos", pdir))
+            # 1. Active photos/<box>_YYYY-MM-DD folders
+            photos_root = unit_dir / "photos"
+            if photos_root.is_dir():
+                for pdir in sorted(p for p in photos_root.iterdir() if p.is_dir() and not p.name.startswith(".")):
+                    index.photo_dirs.setdefault(pdir.name, []).append((store, unit_name, "photos", pdir))
 
-        # 2. Archived _processed* trees (pruned at dated folders so leaf JPEGs are never walked)
-        for proc_root in sorted(p for p in unit_dir.glob("_processed*") if p.is_dir()):
-            for dirpath, dirnames, _ in os.walk(proc_root):
-                rel = Path(dirpath).relative_to(proc_root)
-                rel_depth = 0 if rel == Path(".") else len(rel.parts)
-                kept: List[str] = []
-                for dname in sorted(dirnames):
-                    if dname.startswith(".") or re.match(r"^\d{2}_", dname):
-                        continue
-                    cand = Path(dirpath) / dname
-                    if DATE_DIR_RE.match(dname):
-                        index.photo_dirs.setdefault(dname, []).append((unit_name, "_processed", cand))
-                        continue  # Prune leaf photo folder
-                    if rel_depth < 3:
-                        kept.append(dname)
-                dirnames[:] = kept
+            # 2. Archived _processed* trees (pruned at dated folders so leaf JPEGs are never walked)
+            for proc_root in sorted(p for p in unit_dir.glob("_processed*") if p.is_dir()):
+                for dirpath, dirnames, _ in os.walk(proc_root):
+                    rel = Path(dirpath).relative_to(proc_root)
+                    rel_depth = 0 if rel == Path(".") else len(rel.parts)
+                    kept: List[str] = []
+                    for dname in sorted(dirnames):
+                        if dname.startswith(".") or re.match(r"^\d{2}_", dname):
+                            continue
+                        cand = Path(dirpath) / dname
+                        if DATE_DIR_RE.match(dname):
+                            index.photo_dirs.setdefault(dname, []).append((store, unit_name, "_processed", cand))
+                            continue  # Prune leaf photo folder
+                        if rel_depth < 3:
+                            kept.append(dname)
+                    dirnames[:] = kept
 
-        # 3. All historical log snapshots (newest first)
-        logs_root = unit_dir / "logs"
-        if logs_root.is_dir():
-            snaps = sorted(
-                (p for p in logs_root.iterdir() if p.is_dir() and not p.name.startswith(".")),
-                key=lambda p: p.name,
-                reverse=True,
-            )
-            for snap in snaps:
-                index.log_dirs_by_device.setdefault(device_prefix, []).append((unit_name, snap))
+            # 3. All historical log snapshots (newest first)
+            logs_root = unit_dir / "logs"
+            if logs_root.is_dir():
+                snaps = sorted(
+                    (p for p in logs_root.iterdir() if p.is_dir() and not p.name.startswith(".")),
+                    key=lambda p: p.name,
+                    reverse=True,
+                )
+                for snap in snaps:
+                    index.log_dirs_by_device.setdefault(device_prefix, []).append((store, unit_name, snap))
 
     return index
 
@@ -800,10 +883,9 @@ def is_rclone_size_identical(src: Path, dst: Path) -> bool:
 def report_existing_uploads(
     selected_sources: List[DiscoveredSource],
     ds_index: DatastoreIndex,
-    dest_base: Path,
     logger: TeeLogger,
 ) -> None:
-    """Report which source photo/log folders already match existing data across WD2TB."""
+    """Report which source photo/log folders already match existing data across all datastores."""
     logger.log("")
     logger.log("Already-on-Datastore Pre-Check:")
     logger.log("-" * 72)
@@ -812,65 +894,99 @@ def report_existing_uploads(
             if job.kind == "photos":
                 tname = Path(job.dst_rel).name
                 candidates = ds_index.photo_dirs.get(tname, [])
-                best_full: Optional[Tuple[int, int, Path]] = None
-                best_partial: Optional[Tuple[int, int, Path]] = None
-                for _, _, cand_path in candidates:
+                best_full: Optional[Tuple[int, int, DatastoreTarget, Path]] = None
+                best_partial: Optional[Tuple[int, int, DatastoreTarget, Path]] = None
+                for store, _, _, cand_path in candidates:
                     matched, total, _ = quick_match_source_against_dir(job.src, cand_path)
                     if total > 0 and matched == total:
-                        best_full = (matched, total, cand_path)
+                        best_full = (matched, total, store, cand_path)
                         break
                     if matched > 0 and (best_partial is None or matched > best_partial[0]):
-                        best_partial = (matched, total, cand_path)
+                        best_partial = (matched, total, store, cand_path)
                 if best_full:
-                    rel_dst = best_full[2].relative_to(dest_base)
+                    st, cp = best_full[2], best_full[3]
+                    rel_dst = f"{st.label}:{cp.relative_to(st.dest_base)}"
                     logger.log(
                         f"  [ALREADY UPLOADED] {tname} -> {rel_dst} "
                         f"({best_full[0]}/{best_full[1]} files)"
                     )
                 elif best_partial:
-                    rel_dst = best_partial[2].relative_to(dest_base)
+                    st, cp = best_partial[2], best_partial[3]
+                    rel_dst = f"{st.label}:{cp.relative_to(st.dest_base)}"
                     logger.log(
                         f"  [PARTIAL MATCH]    {tname} -> {rel_dst} "
                         f"({best_partial[0]}/{best_partial[1]} files)"
                     )
                 else:
-                    logger.log(f"  [NEW]              {tname} (not yet on datastore)")
+                    logger.log(f"  [NEW]              {tname} (not yet on any datastore)")
             else:
+                matched_store: Optional[DatastoreTarget] = None
                 matched_snap: Optional[Path] = None
-                for _, snap_path in ds_index.log_dirs_by_device.get(job.device, []):
+                for store, _, snap_path in ds_index.log_dirs_by_device.get(job.device, []):
                     matched, total, _ = quick_match_source_against_dir(job.src, snap_path)
                     if total > 0 and matched == total and is_rclone_size_identical(job.src, snap_path):
+                        matched_store = store
                         matched_snap = snap_path
                         break
-                if matched_snap:
-                    rel_dst = matched_snap.relative_to(dest_base)
+                if matched_store and matched_snap:
+                    rel_dst = f"{matched_store.label}:{matched_snap.relative_to(matched_store.dest_base)}"
                     logger.log(
                         f"  [ALREADY UPLOADED] logs ({job.device}) -> {rel_dst} "
                         f"({job.file_count}/{job.file_count} files)"
                     )
                 else:
                     logger.log(
-                        f"  [NEW / UPDATED]    logs ({job.device}) (no identical snapshot on datastore)"
+                        f"  [NEW / UPDATED]    logs ({job.device}) (no identical snapshot on datastores)"
                     )
     logger.log("-" * 72)
+
+
+def _select_store_for_bytes(
+    datastores: Sequence[DatastoreTarget],
+    remaining_usable: Dict[str, int],
+    remaining_raw: Dict[str, int],
+    needed_bytes: int,
+) -> DatastoreTarget:
+    for store in datastores:
+        if remaining_usable[store.label] >= needed_bytes:
+            remaining_usable[store.label] -= needed_bytes
+            remaining_raw[store.label] = max(0, remaining_raw[store.label] - needed_bytes)
+            return store
+    if len(datastores) == 1 and remaining_raw[datastores[0].label] >= needed_bytes:
+        s0 = datastores[0]
+        remaining_raw[s0.label] -= needed_bytes
+        remaining_usable[s0.label] = max(0, remaining_usable[s0.label] - needed_bytes)
+        return s0
+    avail_desc = ", ".join(f"{s.label}: {format_bytes(remaining_raw[s.label])} free" for s in datastores)
+    raise RuntimeError(
+        f"Insufficient datastore space for payload ({format_bytes(needed_bytes)} needed). "
+        f"Available: {avail_desc}."
+    )
 
 
 def resolve_job_destinations(
     selected_sources: List[DiscoveredSource],
     device_site_map: Dict[str, str],
-    dest_base: Path,
+    datastores: Sequence[DatastoreTarget],
     timestamp: str,
     ds_index: DatastoreIndex,
+    min_free_gb: float,
     auto_yes: bool,
     logger: TeeLogger,
 ) -> Tuple[List[TransferJob], List[Tuple[Path, Path]]]:
-    """Resolve destination paths matching WD2TB/Mothbox/<device>_<site>/ schema with duplicate checks."""
+    """Resolve destination paths across primary/overflow datastores with duplicate & capacity routing."""
     all_jobs: List[TransferJob] = []
     sd_config_snapshots: List[Tuple[Path, Path]] = []
 
-    # First pass: resolve all photo jobs (same-site photos/, same-site _processed*, cross-site)
+    reserve_bytes = int(max(0.0, min_free_gb) * (1024 ** 3))
+    remaining_raw: Dict[str, int] = {s.label: s.free_bytes for s in datastores}
+    remaining_usable: Dict[str, int] = {}
+    for idx, store in enumerate(datastores):
+        res = reserve_bytes if idx < len(datastores) - 1 else 0
+        remaining_usable[store.label] = max(0, store.free_bytes - res)
+
     log_jobs_pending: List[Tuple[DiscoveredSource, TransferJob]] = []
-    units_receiving_new_photos: Set[str] = set()
+    unit_stores_receiving_photos: Dict[str, List[DatastoreTarget]] = {}
 
     for src_obj in selected_sources:
         for job in src_obj.jobs:
@@ -880,52 +996,70 @@ def resolve_job_destinations(
 
             site = device_site_map[job.device]
             target_unit = f"{job.device}_{site}"
-            unit_dir = dest_base / target_unit
             tname = Path(job.dst_rel).name
-            same_dir = unit_dir / job.dst_rel
             candidates = ds_index.photo_dirs.get(tname, [])
 
-            # 1. Check same-site photos/<tname>
-            if same_dir.is_dir():
-                matched, total, matched_bytes = quick_match_source_against_dir(job.src, same_dir)
-                if total > 0 and matched == total:
-                    if is_rclone_identical(job.src, same_dir):
-                        job.dst = same_dir
-                        job.skip_copy = True
-                        job.already_uploaded_bytes = job.total_bytes
-                        job.status_note = f"[already uploaded ({total}/{total} files), skip copy]"
-                    elif is_rclone_size_identical(job.src, same_dir):
-                        job.dst = same_dir
-                        job.skip_copy = True
-                        job.matched_size_only_archive = True
-                        job.already_uploaded_bytes = job.total_bytes
-                        job.status_note = f"[already uploaded ({total}/{total} files, size-verified), skip copy]"
-                elif matched > 0:
-                    job.dst = same_dir
-                    job.already_uploaded_bytes = matched_bytes
-                    job.status_note = f"[partial: {matched}/{total} already uploaded, copying {total - matched} new]"
+            # 1. Check same-site photos/<tname> across all datastores
+            partial_match: Optional[Tuple[DatastoreTarget, Path, int, int, int]] = None
+            for store in datastores:
+                same_dir = store.dest_base / target_unit / job.dst_rel
+                if same_dir.is_dir():
+                    matched, total, matched_bytes = quick_match_source_against_dir(job.src, same_dir)
+                    if total > 0 and matched == total:
+                        if is_rclone_identical(job.src, same_dir):
+                            job.target_store = store
+                            job.dst = same_dir
+                            job.skip_copy = True
+                            job.already_uploaded_bytes = job.total_bytes
+                            job.status_note = f"[already uploaded on {store.label} ({total}/{total} files), skip copy]"
+                            break
+                        if is_rclone_size_identical(job.src, same_dir):
+                            job.target_store = store
+                            job.dst = same_dir
+                            job.skip_copy = True
+                            job.matched_size_only_archive = True
+                            job.already_uploaded_bytes = job.total_bytes
+                            job.status_note = f"[already uploaded on {store.label} ({total}/{total} files, size-verified), skip copy]"
+                            break
+                    elif matched > 0 and (partial_match is None or matched > partial_match[2]):
+                        partial_match = (store, same_dir, matched, total, matched_bytes)
 
-            # 2. Check same-site _processed* archives
+            if not job.skip_copy and partial_match is not None:
+                p_store, p_dir, matched, total, matched_bytes = partial_match
+                needed = max(0, job.total_bytes - matched_bytes)
+                if needed <= remaining_raw[p_store.label]:
+                    remaining_raw[p_store.label] -= needed
+                    remaining_usable[p_store.label] = max(0, remaining_usable[p_store.label] - needed)
+                    job.target_store = p_store
+                    job.dst = p_dir
+                    job.already_uploaded_bytes = matched_bytes
+                    job.status_note = (
+                        f"[partial on {p_store.label}: {matched}/{total} already uploaded, "
+                        f"copying {total - matched} new]"
+                    )
+
+            # 2. Check same-site _processed* archives across all datastores
             if not job.skip_copy and job.dst is None:
-                for u_name, cat, cand_path in candidates:
+                for store, u_name, cat, cand_path in candidates:
                     if u_name == target_unit and cat == "_processed":
                         matched, total, _ = quick_match_source_against_dir(job.src, cand_path)
                         if total > 0 and matched == total and is_rclone_size_identical(job.src, cand_path):
+                            job.target_store = store
                             job.dst = cand_path
                             job.skip_copy = True
                             job.matched_size_only_archive = True
                             job.already_uploaded_bytes = job.total_bytes
-                            rel_dst = cand_path.relative_to(dest_base)
+                            rel_dst = f"{store.label}:{cand_path.relative_to(store.dest_base)}"
                             job.status_note = f"[already archived in {rel_dst}, skip copy]"
                             break
 
-            # 3. Check cross-site photos/ or _processed*
+            # 3. Check cross-site photos/ or _processed* across all datastores
             if not job.skip_copy and job.dst is None:
-                for u_name, _, cand_path in candidates:
+                for store, u_name, _, cand_path in candidates:
                     if u_name != target_unit:
                         matched, total, _ = quick_match_source_against_dir(job.src, cand_path)
                         if total > 0 and matched == total and is_rclone_size_identical(job.src, cand_path):
-                            rel_dst = cand_path.relative_to(dest_base)
+                            rel_dst = f"{store.label}:{cand_path.relative_to(store.dest_base)}"
                             if auto_yes:
                                 reuse = True
                             else:
@@ -935,6 +1069,7 @@ def resolve_job_destinations(
                                 ).strip().lower()
                                 reuse = ans in ("", "y", "yes")
                             if reuse:
+                                job.target_store = store
                                 job.dst = cand_path
                                 job.skip_copy = True
                                 job.matched_size_only_archive = True
@@ -942,65 +1077,119 @@ def resolve_job_destinations(
                                 job.status_note = f"[already in {rel_dst}, skip duplicate]"
                                 break
 
+            # 4. New upload: place on primary or spill over to overflow datastore
             if job.dst is None:
-                job.dst = same_dir
-            if not job.skip_copy:
-                units_receiving_new_photos.add(target_unit)
+                chosen = _select_store_for_bytes(datastores, remaining_usable, remaining_raw, job.total_bytes)
+                job.target_store = chosen
+                job.dst = chosen.dest_base / target_unit / job.dst_rel
+                if chosen.role == "overflow":
+                    job.status_note = f"[OVERFLOW -> {chosen.label}]"
+
+            if not job.skip_copy and job.target_store is not None:
+                lst = unit_stores_receiving_photos.setdefault(target_unit, [])
+                if job.target_store not in lst:
+                    lst.append(job.target_store)
             all_jobs.append(job)
 
-    # Second pass: resolve log jobs across ALL historical snapshots
+    # Second pass: resolve log jobs across ALL historical snapshots & mirror onto overflow drives when used
     for src_obj, job in log_jobs_pending:
         site = device_site_map[job.device]
         target_unit = f"{job.device}_{site}"
-        unit_dir = dest_base / target_unit
-        logs_base = unit_dir / "logs"
         suffix = job.source_type
-        target_log_dir = logs_base / f"{timestamp}_{suffix}"
         device_snaps = ds_index.log_dirs_by_device.get(job.device, [])
+        receiving_stores = unit_stores_receiving_photos.get(target_unit, [])
 
-        # 1. Same-site historical log snapshots (newest first, any suffix)
-        for u_name, snap_dir in device_snaps:
+        # 1. Check same-site historical log snapshots across all datastores (only skip if not writing to another new store)
+        matched_same_site = False
+        for store, u_name, snap_dir in device_snaps:
             if u_name != target_unit:
                 continue
             matched, total, _ = quick_match_source_against_dir(job.src, snap_dir)
             if total > 0 and matched == total:
-                if is_rclone_identical(job.src, snap_dir):
-                    job.dst = snap_dir
-                    job.skip_copy = True
-                    job.already_uploaded_bytes = job.total_bytes
-                    job.status_note = f"[already uploaded in logs/{snap_dir.name}, skip copy]"
+                ident = is_rclone_identical(job.src, snap_dir)
+                size_ident = ident or is_rclone_size_identical(job.src, snap_dir)
+                if size_ident:
+                    # If photos only went to this same store (or no new photos), skip log copy completely
+                    extra_stores = [s for s in receiving_stores if s != store]
+                    if not extra_stores:
+                        job.target_store = store
+                        job.dst = snap_dir
+                        job.skip_copy = True
+                        job.matched_size_only_archive = not ident
+                        job.already_uploaded_bytes = job.total_bytes
+                        rel_dst = f"{store.label}:{snap_dir.relative_to(store.dest_base)}"
+                        job.status_note = (
+                            f"[already uploaded in {rel_dst}"
+                            + ("" if ident else " (size-verified)")
+                            + ", skip copy]"
+                        )
+                        all_jobs.append(job)
+                    else:
+                        # Photos went to an overflow store that doesn't have these logs yet
+                        for idx_s, target_store in enumerate(extra_stores):
+                            clone = dataclasses.replace(job)
+                            if idx_s > 0:
+                                clone.tag = f"{job.tag}_{target_store.label}"
+                            remaining_raw[target_store.label] = max(0, remaining_raw[target_store.label] - clone.total_bytes)
+                            remaining_usable[target_store.label] = max(0, remaining_usable[target_store.label] - clone.total_bytes)
+                            clone.target_store = target_store
+                            clone.dst = target_store.dest_base / target_unit / "logs" / f"{timestamp}_{suffix}"
+                            if target_store.role == "overflow":
+                                clone.status_note = f"[OVERFLOW -> {target_store.label}]"
+                            if clone.source_type == "sd":
+                                sd_config_snapshots.append((src_obj.mountpoint, clone.dst))
+                            all_jobs.append(clone)
+                    matched_same_site = True
                     break
-                if is_rclone_size_identical(job.src, snap_dir):
+
+        if matched_same_site:
+            continue
+
+        # 2. Cross-site historical log snapshots (when no new photos are being written to target_unit)
+        cross_match_note = ""
+        for store, u_name, snap_dir in device_snaps:
+            if u_name == target_unit:
+                continue
+            matched, total, _ = quick_match_source_against_dir(job.src, snap_dir)
+            if total > 0 and matched == total and is_rclone_size_identical(job.src, snap_dir):
+                rel_dst = f"{store.label}:{snap_dir.relative_to(store.dest_base)}"
+                if not receiving_stores:
+                    job.target_store = store
                     job.dst = snap_dir
                     job.skip_copy = True
                     job.matched_size_only_archive = True
                     job.already_uploaded_bytes = job.total_bytes
-                    job.status_note = f"[already uploaded in logs/{snap_dir.name} (size-verified), skip copy]"
-                    break
+                    job.status_note = f"[already in {rel_dst}, skip duplicate]"
+                    all_jobs.append(job)
+                    matched_same_site = True
+                else:
+                    cross_match_note = f"[note: also matches {rel_dst}]"
+                break
 
-        # 2. Cross-site historical log snapshots
-        if not job.skip_copy:
-            for u_name, snap_dir in device_snaps:
-                if u_name == target_unit:
-                    continue
-                matched, total, _ = quick_match_source_against_dir(job.src, snap_dir)
-                if total > 0 and matched == total and is_rclone_size_identical(job.src, snap_dir):
-                    rel_dst = snap_dir.relative_to(dest_base)
-                    if target_unit not in units_receiving_new_photos:
-                        job.dst = snap_dir
-                        job.skip_copy = True
-                        job.matched_size_only_archive = True
-                        job.already_uploaded_bytes = job.total_bytes
-                        job.status_note = f"[already in {rel_dst}, skip duplicate]"
-                    else:
-                        job.status_note = f"[note: also matches {rel_dst}]"
-                    break
+        if matched_same_site:
+            continue
 
-        if job.dst is None:
-            job.dst = target_log_dir
-        if job.source_type == "sd" and not job.skip_copy:
-            sd_config_snapshots.append((src_obj.mountpoint, job.dst))
-        all_jobs.append(job)
+        # 3. Copy logs to every datastore receiving new photos for this unit (or pick store by capacity)
+        target_stores = receiving_stores if receiving_stores else [
+            _select_store_for_bytes(datastores, remaining_usable, remaining_raw, job.total_bytes)
+        ]
+        for idx_s, t_store in enumerate(target_stores):
+            ljob = job if idx_s == 0 else dataclasses.replace(job, tag=f"{job.tag}_{t_store.label}")
+            if receiving_stores:
+                remaining_raw[t_store.label] = max(0, remaining_raw[t_store.label] - ljob.total_bytes)
+                remaining_usable[t_store.label] = max(0, remaining_usable[t_store.label] - ljob.total_bytes)
+            ljob.target_store = t_store
+            ljob.dst = t_store.dest_base / target_unit / "logs" / f"{timestamp}_{suffix}"
+            notes = []
+            if t_store.role == "overflow":
+                notes.append(f"[OVERFLOW -> {t_store.label}]")
+            if cross_match_note:
+                notes.append(cross_match_note)
+            if notes:
+                ljob.status_note = " ".join(notes)
+            if ljob.source_type == "sd":
+                sd_config_snapshots.append((src_obj.mountpoint, ljob.dst))
+            all_jobs.append(ljob)
 
     # Preserve deterministic order (logs before photos per source)
     all_jobs.sort(key=lambda j: (0 if j.kind == "logs" else 1, j.tag))
@@ -1166,6 +1355,15 @@ def verify_job(
     )
 
 
+def _copy_file_exfat_safe(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, dst)
+    try:
+        shutil.copystat(src, dst)
+    except OSError:
+        pass
+
+
 def copy_sd_config_snapshot(mountpoint: Path, log_dst: Path) -> None:
     snap_dir = log_dst / "config_snapshot"
     snap_dir.mkdir(parents=True, exist_ok=True)
@@ -1177,11 +1375,11 @@ def copy_sd_config_snapshot(mountpoint: Path, log_dst: Path) -> None:
         boot_custom / "camera_settings.csv",
     ):
         if cfg.is_file():
-            shutil.copy2(cfg, snap_dir / cfg.name)
+            _copy_file_exfat_safe(cfg, snap_dir / cfg.name)
     state_dir = mountpoint / "var" / "lib" / "mothbox" / "state"
     if state_dir.is_dir():
         dst_state = snap_dir / "state"
-        shutil.copytree(state_dir, dst_state, dirs_exist_ok=True)
+        shutil.copytree(state_dir, dst_state, dirs_exist_ok=True, copy_function=_copy_file_exfat_safe)
 
 
 def check_purge_permissions(sources: Sequence[DiscoveredSource]) -> Tuple[bool, List[str]]:
@@ -1284,7 +1482,18 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "-d",
         "--dest",
-        help="Explicit destination base directory (default: auto-discover/mount WD2TB/Mothbox).",
+        help="Explicit single destination base directory (disables auto-discovery of WD2TB / 2-TB-WD).",
+    )
+    parser.add_argument(
+        "--prefer-overflow",
+        action="store_true",
+        help="Write new uploads to the overflow drive (2-TB-WD) first when connected.",
+    )
+    parser.add_argument(
+        "--min-free-gb",
+        type=float,
+        default=2.0,
+        help="Minimum free space (GiB) to preserve on primary drive before spilling to overflow (default: 2.0).",
     )
     parser.add_argument(
         "-n",
@@ -1333,11 +1542,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         logger.log("=" * 72)
         logger.log(f"Session log: {log_path}")
 
-        dest_base, dest_mount = find_or_mount_datastore(args.dest, logger)
-        logger.log(f"Datastore  : {dest_base} (mount: {dest_mount})")
+        datastores = discover_datastores(
+            explicit_dest=args.dest,
+            prefer_overflow=args.prefer_overflow,
+            dry_run=args.dry_run,
+            logger=logger,
+        )
+        for store in datastores:
+            tag = "Primary " if store.role == "primary" else "Overflow"
+            logger.log(
+                f"Datastore [{tag}]: {store.dest_base} "
+                f"(label={store.label}, free={format_bytes(store.free_bytes)})"
+            )
 
+        dest_mounts = {s.mount_root for s in datastores}
         sources, unmounted = scan_mothbox_sources(
-            dest_mount=dest_mount,
+            dest_mounts=dest_mounts,
             explicit_source=args.source,
             mount_unmounted=args.mount_unmounted,
             logger=logger,
@@ -1359,8 +1579,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             logger.log("No media selected. Exiting.")
             return 0
 
-        ds_index = build_datastore_index(dest_base)
-        report_existing_uploads(selected, ds_index, dest_base, logger)
+        ds_index = build_datastore_index(datastores)
+        report_existing_uploads(selected, ds_index, logger)
 
         # Resolve site per detected device
         device_dates: Dict[str, List[str]] = {}
@@ -1379,14 +1599,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         jobs, sd_snapshots = resolve_job_destinations(
             selected_sources=selected,
             device_site_map=device_site_map,
-            dest_base=dest_base,
+            datastores=datastores,
             timestamp=timestamp,
             ds_index=ds_index,
+            min_free_gb=args.min_free_gb,
             auto_yes=args.yes,
             logger=logger,
         )
 
-        # Space check
+        # Space summary across all targets
         total_photos = sum(j.file_count for j in jobs if j.kind == "photos")
         total_logs = sum(j.file_count for j in jobs if j.kind == "logs")
         total_zero = sum(j.zero_byte_count for j in jobs if j.kind == "photos")
@@ -1397,13 +1618,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             for j in jobs
             if not j.skip_copy
         )
-
-        dest_avail = shutil.disk_usage(dest_mount).free
-        if est_new_bytes > dest_avail:
-            raise RuntimeError(
-                f"Insufficient space on {dest_mount}: {format_bytes(dest_avail)} free, "
-                f"need ~{format_bytes(est_new_bytes)}."
-            )
 
         sd_backedup_writable = True
         if not args.dry_run and not args.keep_source:
@@ -1426,7 +1640,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         logger.log(
             f"  Payload / Est New : {format_bytes(total_bytes)} / ~{format_bytes(est_new_bytes)}"
         )
-        logger.log(f"  Dest Free Space   : {format_bytes(dest_avail)}")
+        for store in datastores:
+            logger.log(
+                f"  Dest Free ({store.label:<7}): {format_bytes(store.free_bytes)} ({store.role})"
+            )
         logger.log(
             f"  Verify Mode       : {'MD5 checksum + size' if args.checksum else 'Size + timestamp (2s) + Python byte walk'}"
         )
@@ -1462,12 +1679,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         # Phase 1: rclone copy
         logger.log("\n=== [1/3] Syncing media via rclone ===")
         for job in jobs:
-            assert job.dst is not None
+            assert job.dst is not None and job.target_store is not None
             if job.skip_copy:
                 logger.log(f"-> [{job.source_type} {job.kind}] Already up-to-date: {job.dst} (skipped)")
                 continue
             logger.log(f"\n-> [{job.source_type} {job.kind}] {job.src} ==> {job.dst}")
             if not args.dry_run:
+                try:
+                    unit_name = job.dst.relative_to(job.target_store.dest_base).parts[0]
+                except ValueError:
+                    unit_name = f"{job.device}_{device_site_map[job.device]}"
+                unit_root = job.target_store.dest_base / unit_name
+                for sub in ("photos", "logs", "backup_reports"):
+                    (unit_root / sub).mkdir(parents=True, exist_ok=True)
                 job.dst.mkdir(parents=True, exist_ok=True)
             copy_cmd = [
                 "rclone",
@@ -1498,15 +1722,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         # Phase 2: 3-Gate Verification
         logger.log("\n=== [2/3] Verifying every transferred file ===")
-        jobs_by_unit: Dict[str, List[TransferJob]] = {}
+        jobs_by_store_unit: Dict[Tuple[str, str], Tuple[DatastoreTarget, List[TransferJob]]] = {}
         for job in jobs:
-            assert job.dst is not None
+            assert job.dst is not None and job.target_store is not None
+            store = job.target_store
             try:
-                unit_name = job.dst.relative_to(dest_base).parts[0]
+                unit_name = job.dst.relative_to(store.dest_base).parts[0]
             except ValueError:
                 unit_name = f"{job.device}_{device_site_map[job.device]}"
-            jobs_by_unit.setdefault(unit_name, []).append(job)
-            report_dir = dest_base / unit_name / "backup_reports" / timestamp
+            key = (store.label, unit_name)
+            if key not in jobs_by_store_unit:
+                jobs_by_store_unit[key] = (store, [])
+            jobs_by_store_unit[key][1].append(job)
+            report_dir = store.dest_base / unit_name / "backup_reports" / timestamp
             verify_job(job, report_dir, use_checksum=args.checksum, logger=logger)
 
         for mnt, log_dst in sd_snapshots:
@@ -1520,26 +1748,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         else:
             purge_status = purge_verified_sources(selected, sd_backedup_writable, logger)
 
-        # Write per-unit backup summary reports
-        dest_free_after = format_bytes(shutil.disk_usage(dest_mount).free)
-        for unit_name in sorted(jobs_by_unit):
-            unit_dir = dest_base / unit_name
+        # Write per-(store, unit) backup summary reports
+        for (store_label, unit_name) in sorted(jobs_by_store_unit):
+            store, unit_jobs = jobs_by_store_unit[(store_label, unit_name)]
+            unit_dir = store.dest_base / unit_name
             report_dir = unit_dir / "backup_reports" / timestamp
             report_dir.mkdir(parents=True, exist_ok=True)
             summary_path = report_dir / "backup_summary.txt"
+            dest_free_after = format_bytes(shutil.disk_usage(store.mount_root).free)
             lines = [
                 "",
                 "=" * 72,
-                f"  MOTHBOX SYNC COMPLETE ({unit_name})",
+                f"  MOTHBOX SYNC COMPLETE ({unit_name} @ {store_label})",
                 "=" * 72,
                 f"  Timestamp       : {timestamp}",
+                f"  Datastore       : {store_label} ({store.role})",
                 f"  Destination     : {unit_dir}",
-                f"  WD2TB Free Now  : {dest_free_after}",
+                f"  Free Space Now  : {dest_free_after}",
                 f"  Cleanup Status  : {'; '.join(purge_status)}",
                 f"  Audit Reports   : {report_dir}",
                 "  Jobs Verified   :",
             ]
-            for job in jobs_by_unit[unit_name]:
+            for job in unit_jobs:
                 lines.append(f"    - [{job.source_type} {job.kind}] {job.src} -> {job.dst}")
             lines.append("=" * 72)
             text = "\n".join(lines) + "\n"
