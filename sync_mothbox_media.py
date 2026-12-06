@@ -1,0 +1,1278 @@
+#!/usr/bin/env python3
+"""
+Mothbox Multi-Source Media Sync & Verification Tool
+===================================================
+Auto-discovers attached Mothbox USB backup drives and Mothbox SD cards,
+prompts for the deployment site (Selwyn / Kosciuszko / Glenhare), sorts
+photos and diagnostic logs into the 2TB Mothbox data store (WD2TB) using
+rclone with progress, verifies 100% of transferred files, and safely cleans
+verified source media so it is ready for field reuse.
+
+Destination layout on WD2TB (/run/media/<user>/WD2TB/Mothbox):
+  <device>_<location>/
+    photos/<device>_YYYY-MM-DD/
+    logs/<YYYY-MM-DD_HH-MM-SS>_{sd|usb}/
+    backup_reports/<YYYY-MM-DD_HH-MM-SS>/
+
+Usage:
+  python3 sync_mothbox_media.py                    # Interactive discovery & sync
+  python3 sync_mothbox_media.py --dry-run          # Preview plan without writing/deleting
+  python3 sync_mothbox_media.py --site Glenhare    # Pre-select site
+  python3 sync_mothbox_media.py --keep-source      # Copy & verify without deleting source
+  python3 sync_mothbox_media.py --checksum         # Full MD5 verification (slower)
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import datetime as dt
+import getpass
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Set, Tuple
+
+KNOWN_LOCATIONS = ["Selwyn", "Kosciuszko", "Glenhare"]
+KNOWN_DEVICES = ["wittyBee", "webbedPavo", "jumpChucla"]
+PREFERRED_DEST_LABELS = ["WD2TB", "Elements"]
+EXCLUDED_PATTERNS = [".Trash*", "System Volume Information", ".*"]
+DATE_DIR_RE = re.compile(r"^(?P<box>.+?)_(?P<date>\d{4}-\d{2}-\d{2})(?:_.*)?$")
+
+REPO_ROOT = Path(__file__).resolve().parent
+REPO_LOG_DIR = REPO_ROOT / "logs"
+
+
+@dataclasses.dataclass
+class BlockDevice:
+    name: str
+    path: str
+    size_bytes: int
+    fstype: str
+    label: str
+    mountpoint: Optional[str]
+    rm: bool
+    tran: str
+    hotplug: bool
+    pkname: str
+
+
+@dataclasses.dataclass
+class TransferJob:
+    kind: str           # "photos" | "logs"
+    source_type: str    # "usb" | "sd"
+    device: str
+    src: Path
+    dst_rel: str        # e.g. "photos/jumpChucla_2026-10-13" or "PENDING_LOGS"
+    dst: Optional[Path] = None
+    tag: str = ""
+    skip_copy: bool = False
+    file_count: int = 0
+    zero_byte_count: int = 0
+    total_bytes: int = 0
+
+
+@dataclasses.dataclass
+class DiscoveredSource:
+    source_type: str    # "usb" | "sd"
+    label: str
+    dev_path: str
+    mountpoint: Path
+    root_path: Path     # mountpoint for USB, .../Desktop/Mothbox for SD
+    devices: List[str]
+    dated_folders: List[str]
+    photo_count: int
+    log_count: int
+    total_bytes: int
+    jobs: List[TransferJob]
+    usb_purge_dirs: List[Path] = dataclasses.field(default_factory=list)
+    sd_photos_purge_items: List[Path] = dataclasses.field(default_factory=list)
+    sd_backedup_purge_items: List[Path] = dataclasses.field(default_factory=list)
+
+
+class TeeLogger:
+    """Mirror stdout prints into a persistent log file."""
+
+    def __init__(self, log_path: Path) -> None:
+        self.log_path = log_path
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        self._fp = log_path.open("a", encoding="utf-8")
+
+    def log(self, text: str = "", stream=None) -> None:
+        target = stream if stream is not None else sys.stdout
+        print(text, file=target, flush=True)
+        self._fp.write(text + "\n")
+        self._fp.flush()
+
+    def write_only(self, text: str) -> None:
+        self._fp.write(text)
+        self._fp.flush()
+
+    def close(self) -> None:
+        self._fp.close()
+
+
+def format_bytes(num_bytes: int) -> str:
+    value = float(num_bytes)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if value < 1024.0 or unit == "TiB":
+            if unit == "B":
+                return f"{int(value)} B"
+            return f"{value:.2f} {unit}"
+        value /= 1024.0
+    return f"{num_bytes} B"
+
+
+def _subprocess_env(cmd: Sequence[str]) -> Optional[Dict[str, str]]:
+    """Bypass encrypted user rclone.conf for local-to-local rclone transfers."""
+    if cmd and Path(cmd[0]).name == "rclone":
+        env = os.environ.copy()
+        env["RCLONE_CONFIG"] = "/dev/null"
+        return env
+    return None
+
+
+def run_cmd(
+    cmd: Sequence[str],
+    capture: bool = True,
+    check: bool = False,
+) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        list(cmd),
+        stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.PIPE if capture else None,
+        text=True,
+        check=check,
+        env=_subprocess_env(cmd),
+    )
+
+
+def run_rclone_streaming(cmd: Sequence[str], logger: TeeLogger) -> int:
+    """Run an rclone command while preserving terminal progress output and logging."""
+    logger.write_only(f"$ {' '.join(cmd)}\n")
+    proc = subprocess.Popen(
+        list(cmd),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        env=_subprocess_env(cmd),
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+        logger.write_only(line)
+    return proc.wait()
+
+
+def list_block_devices() -> List[BlockDevice]:
+    """Query lsblk JSON for partitions and removable media."""
+    res = run_cmd(
+        [
+            "lsblk",
+            "-J",
+            "-b",
+            "-o",
+            "NAME,PATH,SIZE,FSTYPE,LABEL,MOUNTPOINT,RM,TRAN,HOTPLUG,PKNAME",
+        ]
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"lsblk failed: {res.stderr.strip()}")
+    data = json.loads(res.stdout)
+    devices: List[BlockDevice] = []
+
+    def walk(nodes: Sequence[dict]) -> None:
+        for node in nodes:
+            devices.append(
+                BlockDevice(
+                    name=node.get("name") or "",
+                    path=node.get("path") or f"/dev/{node.get('name', '')}",
+                    size_bytes=int(node.get("size") or 0),
+                    fstype=node.get("fstype") or "",
+                    label=node.get("label") or "",
+                    mountpoint=node.get("mountpoint") or None,
+                    rm=bool(node.get("rm")),
+                    tran=(node.get("tran") or "").lower(),
+                    hotplug=bool(node.get("hotplug")),
+                    pkname=node.get("pkname") or "",
+                )
+            )
+            if node.get("children"):
+                walk(node["children"])
+
+    walk(data.get("blockdevices", []))
+    return devices
+
+
+def udisks_mount(dev_path: str) -> Optional[Path]:
+    """Mount a block device via udisksctl without requiring sudo."""
+    res = run_cmd(["udisksctl", "mount", "-b", dev_path, "--no-user-interaction"])
+    if res.returncode != 0:
+        return None
+    # Typical output: "Mounted /dev/sdd1 at /run/media/user/WD2TB"
+    match = re.search(r"at\s+(/\S+)", res.stdout)
+    if match:
+        return Path(match.group(1).rstrip("."))
+    # Fallback: re-query lsblk
+    for blk in list_block_devices():
+        if blk.path == dev_path and blk.mountpoint:
+            return Path(blk.mountpoint)
+    return None
+
+
+def find_mountpoint(path: Path) -> Path:
+    cur = path.resolve() if path.exists() else path
+    while cur != cur.parent and not cur.exists():
+        cur = cur.parent
+    res = run_cmd(["df", "-P", str(cur)])
+    if res.returncode == 0:
+        lines = res.stdout.strip().splitlines()
+        if len(lines) >= 2:
+            parts = lines[1].split()
+            if len(parts) >= 6:
+                return Path(" ".join(parts[5:]))
+    return Path("/")
+
+
+def is_excluded_relpath(rel_path: Path) -> bool:
+    for part in rel_path.parts:
+        if part.startswith(".") or part == "System Volume Information":
+            return True
+    return False
+
+
+def catalog_tree(root: Path) -> Tuple[int, int, int]:
+    """Return (file_count, zero_byte_count, total_bytes) excluding hidden/system files."""
+    count = 0
+    zero_count = 0
+    total_bytes = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [
+            d for d in sorted(dirnames)
+            if not d.startswith(".") and d != "System Volume Information"
+        ]
+        for fname in filenames:
+            if fname.startswith("."):
+                continue
+            fpath = Path(dirpath) / fname
+            try:
+                st = fpath.stat()
+            except OSError:
+                continue
+            count += 1
+            if st.st_size == 0:
+                zero_count += 1
+            total_bytes += st.st_size
+    return count, zero_count, total_bytes
+
+
+def infer_device_from_folder(folder_name: str, fallback: str) -> str:
+    match = DATE_DIR_RE.match(folder_name)
+    if match:
+        return match.group("box")
+    prefix = folder_name.split("_", 1)[0]
+    if prefix in KNOWN_DEVICES:
+        return prefix
+    return fallback
+
+
+def detect_device_from_sd(sd_mothbox: Path, mountpoint: Path) -> Optional[str]:
+    candidates = [
+        mountpoint / "var" / "lib" / "mothbox" / "state" / "name.txt",
+        sd_mothbox / "mothbox_settings.csv",
+    ]
+    media_parent = mountpoint.parent
+    bootfs = media_parent / "bootfs"
+    if bootfs.is_dir():
+        candidates.extend(
+            [
+                bootfs / "mothbox_custom" / "system" / "controls" / "name.txt",
+                bootfs / "controls.txt",
+            ]
+        )
+    for cand in candidates:
+        if cand.is_file():
+            try:
+                for line in cand.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    if line.startswith("name="):
+                        val = line.split("=", 1)[1].strip()
+                        if val:
+                            return val
+            except OSError:
+                continue
+    hostname_file = mountpoint / "etc" / "hostname"
+    if hostname_file.is_file():
+        val = hostname_file.read_text(encoding="utf-8", errors="ignore").strip()
+        if val:
+            return val
+    return None
+
+
+def find_or_mount_datastore(explicit_dest: Optional[str], logger: TeeLogger) -> Tuple[Path, Path]:
+    """Locate or mount the 2TB Mothbox datastore (WD2TB / Elements). Returns (dest_base, mount_root)."""
+    if explicit_dest:
+        dest_base = Path(explicit_dest).expanduser().resolve()
+        mount_root = find_mountpoint(dest_base)
+        if mount_root == Path("/"):
+            raise RuntimeError(
+                f"Destination '{dest_base}' resolves to '/' instead of a mounted external drive."
+            )
+        return dest_base, mount_root
+
+    devices = list_block_devices()
+    # First look for already mounted preferred labels
+    for label in PREFERRED_DEST_LABELS:
+        for blk in devices:
+            if blk.label == label and blk.mountpoint:
+                mount_root = Path(blk.mountpoint)
+                dest_base = mount_root / "Mothbox" if label == "WD2TB" else mount_root / "mothbox"
+                return dest_base, mount_root
+
+    # Next look for unmounted preferred labels and mount automatically
+    for label in PREFERRED_DEST_LABELS:
+        for blk in devices:
+            if blk.label == label and not blk.mountpoint:
+                logger.log(f"Mounting datastore {blk.label} ({blk.path})...")
+                mounted = udisks_mount(blk.path)
+                if mounted:
+                    dest_base = mounted / "Mothbox" if label == "WD2TB" else mounted / "mothbox"
+                    return dest_base, mounted
+
+    raise RuntimeError(
+        "Could not find or mount datastore labeled 'WD2TB' or 'Elements'. "
+        "Connect the 2TB drive or pass --dest <path>."
+    )
+
+
+def inspect_usb_mount(mountpoint: Path, dev_path: str, label: str) -> Optional[DiscoveredSource]:
+    photo_roots = sorted(p for p in mountpoint.glob("photos_backup_*") if p.is_dir())
+    log_roots = sorted(p for p in mountpoint.glob("logs_*") if p.is_dir())
+    if not photo_roots and not log_roots:
+        return None
+
+    jobs: List[TransferJob] = []
+    devices_set: Set[str] = set()
+    dated_folders: List[str] = []
+    purge_dirs: List[Path] = []
+    total_photos = 0
+    total_logs = 0
+    total_bytes = 0
+    safe_label = re.sub(r"[^A-Za-z0-9_-]+", "_", label or mountpoint.name)
+
+    for ldir in log_roots:
+        ldev = ldir.name[len("logs_"):]
+        if not ldev:
+            continue
+        fcount, zcount, sbytes = catalog_tree(ldir)
+        purge_dirs.append(ldir)
+        if fcount == 0:
+            continue
+        devices_set.add(ldev)
+        total_logs += fcount
+        total_bytes += sbytes
+        jobs.append(
+            TransferJob(
+                kind="logs",
+                source_type="usb",
+                device=ldev,
+                src=ldir,
+                dst_rel="PENDING_LOGS",
+                tag=f"usb_{safe_label}_logs_{ldev}",
+                file_count=fcount,
+                zero_byte_count=zcount,
+                total_bytes=sbytes,
+            )
+        )
+
+    for pdir in photo_roots:
+        unit_hint = pdir.name[len("photos_backup_"):]
+        purge_dirs.append(pdir)
+        for sub in sorted(p for p in pdir.iterdir() if p.is_dir() and not p.name.startswith(".")):
+            fdev = infer_device_from_folder(sub.name, unit_hint)
+            tname = sub.name if sub.name.startswith(f"{fdev}_") else f"{fdev}_{sub.name}"
+            fcount, zcount, sbytes = catalog_tree(sub)
+            devices_set.add(fdev)
+            dated_folders.append(sub.name)
+            total_photos += fcount
+            total_bytes += sbytes
+            jobs.append(
+                TransferJob(
+                    kind="photos",
+                    source_type="usb",
+                    device=fdev,
+                    src=sub,
+                    dst_rel=f"photos/{tname}",
+                    tag=f"usb_{safe_label}_photos_{tname}",
+                    file_count=fcount,
+                    zero_byte_count=zcount,
+                    total_bytes=sbytes,
+                )
+            )
+
+    if not jobs:
+        return None
+
+    return DiscoveredSource(
+        source_type="usb",
+        label=label or mountpoint.name,
+        dev_path=dev_path,
+        mountpoint=mountpoint,
+        root_path=mountpoint,
+        devices=sorted(devices_set),
+        dated_folders=sorted(dated_folders),
+        photo_count=total_photos,
+        log_count=total_logs,
+        total_bytes=total_bytes,
+        jobs=jobs,
+        usb_purge_dirs=purge_dirs,
+    )
+
+
+def inspect_sd_mount(mountpoint: Path, dev_path: str, label: str) -> Optional[DiscoveredSource]:
+    sd_mothbox = mountpoint / "home" / "pi" / "Desktop" / "Mothbox"
+    if not sd_mothbox.is_dir():
+        return None
+    sd_photos = sd_mothbox / "photos"
+    sd_backedup = sd_mothbox / "photos_backedup"
+    sd_logs = sd_mothbox / "logs"
+    if not sd_logs.is_dir() and not sd_photos.is_dir() and not sd_backedup.is_dir():
+        return None
+
+    detected_dev = detect_device_from_sd(sd_mothbox, mountpoint)
+    jobs: List[TransferJob] = []
+    devices_set: Set[str] = set()
+    dated_folders: List[str] = []
+    sd_purge: List[Path] = []
+    sd_backedup_purge: List[Path] = []
+    total_photos = 0
+    total_logs = 0
+    total_bytes = 0
+
+    for stype, pdir, purge_list in (
+        ("sd", sd_photos, sd_purge),
+        ("sd_backedup", sd_backedup, sd_backedup_purge),
+    ):
+        if not pdir.is_dir():
+            continue
+        for entry in sorted(pdir.iterdir()):
+            if entry.name.startswith("."):
+                continue
+            if entry.is_dir():
+                fallback_dev = detected_dev or "unknownBox"
+                fdev = infer_device_from_folder(entry.name, fallback_dev)
+                tname = entry.name if entry.name.startswith(f"{fdev}_") else f"{fdev}_{entry.name}"
+                fcount, zcount, sbytes = catalog_tree(entry)
+                devices_set.add(fdev)
+                dated_folders.append(entry.name)
+                total_photos += fcount
+                total_bytes += sbytes
+                purge_list.append(entry)
+                jobs.append(
+                    TransferJob(
+                        kind="photos",
+                        source_type=stype,
+                        device=fdev,
+                        src=entry,
+                        dst_rel=f"photos/{tname}",
+                        tag=f"{stype}_photos_{tname}",
+                        file_count=fcount,
+                        zero_byte_count=zcount,
+                        total_bytes=sbytes,
+                    )
+                )
+            elif entry.is_file():
+                purge_list.append(entry)
+
+    sd_dev = detected_dev or (sorted(devices_set)[0] if devices_set else "unknownBox")
+    if sd_logs.is_dir():
+        fcount, zcount, sbytes = catalog_tree(sd_logs)
+        if fcount > 0:
+            devices_set.add(sd_dev)
+            total_logs += fcount
+            total_bytes += sbytes
+            jobs.append(
+                TransferJob(
+                    kind="logs",
+                    source_type="sd",
+                    device=sd_dev,
+                    src=sd_logs,
+                    dst_rel="PENDING_LOGS",
+                    tag=f"sd_logs_{sd_dev}",
+                    file_count=fcount,
+                    zero_byte_count=zcount,
+                    total_bytes=sbytes,
+                )
+            )
+
+    if not jobs:
+        return None
+
+    return DiscoveredSource(
+        source_type="sd",
+        label=label or mountpoint.name,
+        dev_path=dev_path,
+        mountpoint=mountpoint,
+        root_path=sd_mothbox,
+        devices=sorted(devices_set),
+        dated_folders=sorted(dated_folders),
+        photo_count=total_photos,
+        log_count=total_logs,
+        total_bytes=total_bytes,
+        jobs=jobs,
+        sd_photos_purge_items=sd_purge,
+        sd_backedup_purge_items=sd_backedup_purge,
+    )
+
+
+def scan_mothbox_sources(
+    dest_mount: Path,
+    explicit_source: Optional[str],
+    mount_unmounted: bool,
+    logger: TeeLogger,
+) -> Tuple[List[DiscoveredSource], List[BlockDevice]]:
+    """Scan mounted media for Mothbox USB backup drives or SD cards."""
+    if explicit_source:
+        src_path = Path(explicit_source).expanduser().resolve()
+        if not src_path.exists():
+            raise RuntimeError(f"Source path '{src_path}' does not exist.")
+        if src_path.name == "Mothbox" and (src_path.parent.name == "Desktop"):
+            mnt = find_mountpoint(src_path)
+            src = inspect_sd_mount(mnt, "explicit", mnt.name)
+        else:
+            src = inspect_usb_mount(src_path, "explicit", src_path.name) or inspect_sd_mount(
+                src_path, "explicit", src_path.name
+            )
+        if not src:
+            raise RuntimeError(f"No Mothbox photos_backup_*, logs_*, or Desktop/Mothbox found at '{src_path}'.")
+        return [src], []
+
+    devices = list_block_devices()
+    # Identify system/OS disk so we never treat it as removable media
+    root_mount_blk = next((b for b in devices if b.mountpoint in ("/", "/var", "/home")), None)
+    system_disk = root_mount_blk.pkname or root_mount_blk.name if root_mount_blk else ""
+
+    sources: List[DiscoveredSource] = []
+    unmounted_candidates: List[BlockDevice] = []
+    seen_mounts: Set[Path] = set()
+
+    for blk in devices:
+        if not blk.fstype or blk.fstype == "squashfs":
+            continue
+        if blk.name == system_disk or blk.pkname == system_disk:
+            continue
+        if blk.label in PREFERRED_DEST_LABELS:
+            continue
+
+        if blk.mountpoint:
+            mnt = Path(blk.mountpoint)
+            if mnt == dest_mount or mnt in seen_mounts:
+                continue
+            seen_mounts.add(mnt)
+            if blk.label == "bootfs":
+                continue
+            found = inspect_usb_mount(mnt, blk.path, blk.label) or inspect_sd_mount(
+                mnt, blk.path, blk.label
+            )
+            if found:
+                sources.append(found)
+        elif blk.fstype in ("vfat", "exfat", "ext4", "ntfs", "fuseblk"):
+            if blk.label != "bootfs":
+                unmounted_candidates.append(blk)
+
+    # Also check manual mounts under /run/media/<user>, /media/<user>, /mnt not returned above
+    user = getpass.getuser()
+    for base in (Path(f"/run/media/{user}"), Path(f"/media/{user}"), Path("/mnt")):
+        if not base.is_dir():
+            continue
+        for entry in sorted(base.iterdir()):
+            if not entry.is_dir() or entry in seen_mounts or entry == dest_mount:
+                continue
+            if entry.name == "bootfs":
+                continue
+            seen_mounts.add(entry)
+            found = inspect_usb_mount(entry, str(entry), entry.name) or inspect_sd_mount(
+                entry, str(entry), entry.name
+            )
+            if found:
+                sources.append(found)
+
+    if mount_unmounted and unmounted_candidates:
+        for blk in unmounted_candidates:
+            logger.log(f"Mounting candidate partition {blk.path} ({blk.label or blk.fstype})...")
+            mnt = udisks_mount(blk.path)
+            if mnt and mnt != dest_mount and mnt not in seen_mounts:
+                seen_mounts.add(mnt)
+                found = inspect_usb_mount(mnt, blk.path, blk.label) or inspect_sd_mount(
+                    mnt, blk.path, blk.label
+                )
+                if found:
+                    sources.append(found)
+
+    return sources, unmounted_candidates
+
+
+def prompt_select_sources(
+    sources: List[DiscoveredSource],
+    auto_yes: bool,
+    logger: TeeLogger,
+) -> List[DiscoveredSource]:
+    logger.log("")
+    logger.log("Detected Mothbox Media:")
+    logger.log("-" * 72)
+    for idx, src in enumerate(sources, start=1):
+        dates_str = ", ".join(src.dated_folders) if src.dated_folders else "(logs only)"
+        devs_str = ", ".join(src.devices)
+        logger.log(
+            f"  [{idx}] {src.label} ({src.dev_path}) -> {src.mountpoint}\n"
+            f"      Type: {src.source_type.upper()} | Box: {devs_str} | "
+            f"Photos: {src.photo_count} | Logs: {src.log_count} | Size: {format_bytes(src.total_bytes)}\n"
+            f"      Dates: {dates_str}"
+        )
+    logger.log("-" * 72)
+
+    if auto_yes:
+        return sources
+
+    if len(sources) == 1:
+        ans = input(f"Sync [{sources[0].label}] to datastore? [Y/n]: ").strip().lower()
+        if ans in ("", "y", "yes"):
+            return sources
+        return []
+
+    raw = input(f"Select media to sync [1-{len(sources)}, comma-separated, 'a' for all, 'q' to quit] (default: a): ").strip().lower()
+    if raw in ("q", "quit"):
+        return []
+    if raw in ("", "a", "all"):
+        return sources
+
+    selected: List[DiscoveredSource] = []
+    for token in raw.split(","):
+        token = token.strip()
+        if not token.isdigit():
+            raise ValueError(f"Invalid selection: '{token}'")
+        idx = int(token)
+        if idx < 1 or idx > len(sources):
+            raise ValueError(f"Selection out of range: {idx}")
+        if sources[idx - 1] not in selected:
+            selected.append(sources[idx - 1])
+    return selected
+
+
+def prompt_site_for_device(
+    device: str,
+    dates: Sequence[str],
+    preset_site: Optional[str],
+) -> str:
+    if preset_site:
+        return normalize_site_name(preset_site)
+
+    dates_hint = f" ({', '.join(dates)})" if dates else ""
+    print(f"\nSelect deployment location for {device}{dates_hint}:")
+    for idx, loc in enumerate(KNOWN_LOCATIONS, start=1):
+        print(f"  {idx}) {loc}")
+    print(f"  {len(KNOWN_LOCATIONS) + 1}) Custom site name")
+
+    while True:
+        choice = input(f"Enter choice [1-{len(KNOWN_LOCATIONS) + 1}] or site name: ").strip()
+        if choice.isdigit():
+            idx = int(choice)
+            if 1 <= idx <= len(KNOWN_LOCATIONS):
+                return KNOWN_LOCATIONS[idx - 1]
+            if idx == len(KNOWN_LOCATIONS) + 1:
+                custom = input("Enter custom site name: ").strip()
+                if custom:
+                    return normalize_site_name(custom)
+        elif choice:
+            return normalize_site_name(choice)
+        print("Invalid selection. Please try again.")
+
+
+def normalize_site_name(raw: str) -> str:
+    for known in KNOWN_LOCATIONS:
+        if raw.strip().lower() == known.lower():
+            return known
+    return re.sub(r"\s+", "_", raw.strip())
+
+
+def resolve_job_destinations(
+    selected_sources: List[DiscoveredSource],
+    device_site_map: Dict[str, str],
+    dest_base: Path,
+    timestamp: str,
+) -> Tuple[List[TransferJob], List[Tuple[Path, Path]]]:
+    """Resolve destination paths matching WD2TB/Mothbox/<device>_<site>/ schema."""
+    all_jobs: List[TransferJob] = []
+    sd_config_snapshots: List[Tuple[Path, Path]] = []
+
+    for src_obj in selected_sources:
+        for job in src_obj.jobs:
+            site = device_site_map[job.device]
+            unit_dir = dest_base / f"{job.device}_{site}"
+            if job.kind == "photos":
+                job.dst = unit_dir / job.dst_rel
+            else:
+                logs_base = unit_dir / "logs"
+                suffix = job.source_type
+                target_log_dir = logs_base / f"{timestamp}_{suffix}"
+                if logs_base.is_dir():
+                    matches = sorted(p for p in logs_base.glob(f"*_{suffix}") if p.is_dir())
+                    if matches:
+                        latest = matches[-1]
+                        if is_rclone_identical(job.src, latest):
+                            target_log_dir = latest
+                            job.skip_copy = True
+                job.dst = target_log_dir
+                if job.source_type == "sd" and not job.skip_copy:
+                    sd_config_snapshots.append((src_obj.mountpoint, target_log_dir))
+            all_jobs.append(job)
+
+    return all_jobs, sd_config_snapshots
+
+
+def is_rclone_identical(src: Path, dst: Path) -> bool:
+    """Return True if rclone detects zero pending diffs and check passes."""
+    dry = run_cmd(
+        [
+            "rclone",
+            "copy",
+            str(src),
+            str(dst),
+            "--modify-window",
+            "2s",
+            "--metadata=false",
+            "--dry-run",
+            "--stats=0",
+            "--log-level=NOTICE",
+            *_exclude_args(),
+        ]
+    )
+    pending = [
+        line for line in (dry.stdout + "\n" + dry.stderr).splitlines()
+        if line.strip() and "Config file" not in line
+    ]
+    if pending:
+        return False
+    chk = run_cmd(
+        ["rclone", "check", str(src), str(dst), "--one-way", "--size-only", "--quiet", *_exclude_args()]
+    )
+    return chk.returncode == 0
+
+
+def _exclude_args() -> List[str]:
+    args: List[str] = []
+    for pat in EXCLUDED_PATTERNS:
+        args.extend(["--exclude", pat])
+    return args
+
+
+def verify_job(
+    job: TransferJob,
+    report_dir: Path,
+    use_checksum: bool,
+    logger: TeeLogger,
+) -> None:
+    """Three-gate verification: rclone check, audit report check, and Python size walk."""
+    assert job.dst is not None
+    report_dir.mkdir(parents=True, exist_ok=True)
+    audit_file = report_dir / f"{job.tag}_audit.txt"
+    missing_file = report_dir / f"{job.tag}_missing.txt"
+    error_file = report_dir / f"{job.tag}_errors.txt"
+
+    logger.log(f"Checking [{job.tag}]: {job.src} <-> {job.dst}")
+    check_cmd = [
+        "rclone",
+        "check",
+        str(job.src),
+        str(job.dst),
+        "--one-way",
+        "--checkers",
+        "8",
+        "--progress",
+        "--stats",
+        "5s",
+        "--combined",
+        str(audit_file),
+        "--missing-on-dst",
+        str(missing_file),
+        "--error",
+        str(error_file),
+        *_exclude_args(),
+    ]
+    if not use_checksum:
+        check_cmd.append("--size-only")
+
+    rc = run_rclone_streaming(check_cmd, logger)
+    if rc != 0:
+        raise RuntimeError(f"rclone check exited with {rc} for {job.tag}. See {report_dir}")
+
+    # Gate 2: Inspect rclone check audit outputs
+    audit_lines = [l for l in audit_file.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()]
+    matched = sum(1 for l in audit_lines if l.startswith("="))
+    non_match = sum(1 for l in audit_lines if not l.startswith("="))
+    missing = len([l for l in missing_file.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()])
+    errs = len([l for l in error_file.read_text(encoding="utf-8", errors="ignore").splitlines() if l.strip()])
+
+    if missing != 0 or errs != 0 or non_match != 0 or matched != job.file_count:
+        raise RuntimeError(
+            f"rclone audit mismatch for {job.tag}: expected={job.file_count}, "
+            f"matched={matched}, missing={missing}, errors={errs}, non_match={non_match}"
+        )
+
+    # Gate 2b: Timestamp check when not in --checksum mode
+    if not use_checksum:
+        ts_res = run_cmd(
+            [
+                "rclone",
+                "copy",
+                str(job.src),
+                str(job.dst),
+                "--modify-window",
+                "2s",
+                "--metadata=false",
+                "--checkers",
+                "8",
+                "--dry-run",
+                "--stats",
+                "0",
+                "--log-level",
+                "NOTICE",
+                *_exclude_args(),
+            ]
+        )
+        diffs = [
+            l for l in (ts_res.stdout + "\n" + ts_res.stderr).splitlines()
+            if l.strip() and "Config file" not in l
+        ]
+        if diffs:
+            ts_file = report_dir / f"{job.tag}_time_mismatches.txt"
+            ts_file.write_text("\n".join(diffs) + "\n", encoding="utf-8")
+            raise RuntimeError(
+                f"Size/timestamp mismatch detected for {job.tag}. See {ts_file}"
+            )
+
+    # Gate 3: Independent Python filesystem size & existence check
+    verified_files = 0
+    verified_bytes = 0
+    for dirpath, dirnames, filenames in os.walk(job.src):
+        dirnames[:] = [
+            d for d in sorted(dirnames)
+            if not d.startswith(".") and d != "System Volume Information"
+        ]
+        for fname in filenames:
+            if fname.startswith("."):
+                continue
+            src_file = Path(dirpath) / fname
+            rel = src_file.relative_to(job.src)
+            dst_file = job.dst / rel
+            if not dst_file.is_file():
+                raise RuntimeError(f"Independent check failed: missing destination file {dst_file}")
+            src_size = src_file.stat().st_size
+            dst_size = dst_file.stat().st_size
+            if src_size != dst_size:
+                raise RuntimeError(
+                    f"Independent check failed: size mismatch for {dst_file} "
+                    f"(src={src_size}, dst={dst_size})"
+                )
+            verified_files += 1
+            verified_bytes += src_size
+
+    if verified_files != job.file_count:
+        raise RuntimeError(
+            f"Independent check count mismatch for {job.tag}: "
+            f"verified={verified_files}, expected={job.file_count}"
+        )
+
+    logger.log(
+        f"  OK: Verified {verified_files}/{job.file_count} files "
+        f"({format_bytes(verified_bytes)})"
+    )
+
+
+def copy_sd_config_snapshot(mountpoint: Path, log_dst: Path) -> None:
+    snap_dir = log_dst / "config_snapshot"
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    sd_mothbox = mountpoint / "home" / "pi" / "Desktop" / "Mothbox"
+    boot_custom = mountpoint.parent / "bootfs" / "mothbox_custom"
+    for cfg in (
+        sd_mothbox / "mothbox_settings.csv",
+        boot_custom / "mothbox_settings.csv",
+        boot_custom / "camera_settings.csv",
+    ):
+        if cfg.is_file():
+            shutil.copy2(cfg, snap_dir / cfg.name)
+    state_dir = mountpoint / "var" / "lib" / "mothbox" / "state"
+    if state_dir.is_dir():
+        dst_state = snap_dir / "state"
+        shutil.copytree(state_dir, dst_state, dirs_exist_ok=True)
+
+
+def check_purge_permissions(sources: Sequence[DiscoveredSource]) -> Tuple[bool, List[str]]:
+    """Verify source media is writable before copying if cleanup will occur."""
+    warnings: List[str] = []
+    sd_backedup_writable = True
+    for src in sources:
+        if src.source_type == "usb":
+            for udir in src.usb_purge_dirs:
+                if not os.access(udir.parent, os.W_OK) or not os.access(udir, os.W_OK):
+                    raise PermissionError(
+                        f"Source USB folder '{udir}' is not writable by {getpass.getuser()}; "
+                        "post-verify cleanup would fail."
+                    )
+        else:
+            sd_photos = src.root_path / "photos"
+            if src.sd_photos_purge_items and not os.access(sd_photos, os.W_OK):
+                raise PermissionError(
+                    f"Source SD folder '{sd_photos}' is not writable by {getpass.getuser()}; "
+                    "re-run with --keep-source or fix permissions."
+                )
+            sd_backedup = src.root_path / "photos_backedup"
+            if src.sd_backedup_purge_items:
+                if not os.access(sd_backedup, os.W_OK) or any(
+                    item.is_dir() and not os.access(item, os.W_OK)
+                    for item in src.sd_backedup_purge_items
+                ):
+                    sd_backedup_writable = False
+                    warnings.append(
+                        f"Note: {sd_backedup} is not user-writable (root-owned); "
+                        "it will be skipped during non-root cleanup."
+                    )
+    return sd_backedup_writable, warnings
+
+
+def purge_verified_sources(
+    sources: Sequence[DiscoveredSource],
+    sd_backedup_writable: bool,
+    logger: TeeLogger,
+) -> List[str]:
+    status_lines: List[str] = []
+    for src in sources:
+        if src.source_type == "usb":
+            for udir in src.usb_purge_dirs:
+                if udir.exists():
+                    logger.log(f"Purging verified USB folder: {udir}")
+                    shutil.rmtree(udir)
+            os.sync()
+            status_lines.append(f"USB [{src.label}]: purged {len(src.usb_purge_dirs)} folder(s)")
+        else:
+            sd_photos = src.root_path / "photos"
+            if src.sd_photos_purge_items:
+                logger.log(f"Purging verified SD photos/: {sd_photos}")
+                for item in src.sd_photos_purge_items:
+                    if item.is_dir():
+                        shutil.rmtree(item)
+                    elif item.exists():
+                        item.unlink()
+                os.sync()
+                status_lines.append(f"SD [{src.label}]: purged photos/")
+
+            if src.sd_backedup_purge_items and sd_backedup_writable:
+                logger.log(f"Purging verified SD photos_backedup/: {src.root_path / 'photos_backedup'}")
+                for item in src.sd_backedup_purge_items:
+                    if item.is_dir():
+                        shutil.rmtree(item)
+                    elif item.exists():
+                        item.unlink()
+                os.sync()
+                status_lines.append(f"SD [{src.label}]: purged photos_backedup/")
+
+            sd_logs = src.root_path / "logs"
+            if sd_logs.is_dir():
+                removed_logs = 0
+                for log_file in list(sd_logs.iterdir()):
+                    if log_file.is_file() and not log_file.name.startswith("."):
+                        log_file.unlink()
+                        removed_logs += 1
+                os.sync()
+                status_lines.append(f"SD [{src.label}]: cleared {removed_logs} log file(s)")
+    return status_lines
+
+
+def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Auto-discover Mothbox USB/SD media, sync via rclone with progress & 3-gate verification to WD2TB, and safely purge verified source media."
+    )
+    parser.add_argument(
+        "-l",
+        "--site",
+        "--location",
+        dest="site",
+        help="Deployment site for all discovered units (e.g. Selwyn, Kosciuszko, Glenhare).",
+    )
+    parser.add_argument(
+        "-s",
+        "--source",
+        help="Explicit source mount path (if omitted, auto-discovers attached Mothbox USB/SD media).",
+    )
+    parser.add_argument(
+        "-d",
+        "--dest",
+        help="Explicit destination base directory (default: auto-discover/mount WD2TB/Mothbox).",
+    )
+    parser.add_argument(
+        "-n",
+        "--dry-run",
+        action="store_true",
+        help="Simulate discovery, sorting, and rclone copy without writing or deleting any files.",
+    )
+    parser.add_argument(
+        "--keep-source",
+        "--copy-only",
+        action="store_true",
+        help="Keep original files on source media after verification instead of cleaning up for reuse.",
+    )
+    parser.add_argument(
+        "--checksum",
+        action="store_true",
+        help="Verify with full MD5 checksums during rclone check (slower on large media).",
+    )
+    parser.add_argument(
+        "--mount-unmounted",
+        action="store_true",
+        help="Attempt to mount unmounted removable partitions during source discovery.",
+    )
+    parser.add_argument(
+        "-y",
+        "--yes",
+        action="store_true",
+        help="Skip interactive media selection and confirmation prompts.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = parse_args(argv)
+    if shutil.which("rclone") is None:
+        print("ERROR: 'rclone' is not installed or not in PATH.", file=sys.stderr)
+        return 1
+
+    timestamp = dt.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    log_path = REPO_LOG_DIR / f"sync_{timestamp}.log"
+    logger = TeeLogger(log_path)
+
+    try:
+        logger.log("=" * 72)
+        logger.log("  Mothbox Media Sync & Verification Pipeline")
+        logger.log("=" * 72)
+        logger.log(f"Session log: {log_path}")
+
+        dest_base, dest_mount = find_or_mount_datastore(args.dest, logger)
+        logger.log(f"Datastore  : {dest_base} (mount: {dest_mount})")
+
+        sources, unmounted = scan_mothbox_sources(
+            dest_mount=dest_mount,
+            explicit_source=args.source,
+            mount_unmounted=args.mount_unmounted,
+            logger=logger,
+        )
+
+        if unmounted:
+            desc = ", ".join(f"{b.path} ({b.label or b.fstype})" for b in unmounted)
+            logger.log(
+                f"Info: Ignored unmounted removable partition(s): {desc} "
+                "(mount or pass --mount-unmounted to include)."
+            )
+
+        if not sources:
+            logger.log("No attached Mothbox USB drives or SD cards found to sync.")
+            return 0
+
+        selected = prompt_select_sources(sources, auto_yes=args.yes, logger=logger)
+        if not selected:
+            logger.log("No media selected. Exiting.")
+            return 0
+
+        # Resolve site per detected device
+        device_dates: Dict[str, List[str]] = {}
+        for src in selected:
+            for job in src.jobs:
+                device_dates.setdefault(job.device, [])
+                if job.kind == "photos":
+                    device_dates[job.device].append(job.src.name)
+
+        device_site_map: Dict[str, str] = {}
+        for dev in sorted(device_dates):
+            device_site_map[dev] = prompt_site_for_device(
+                dev, sorted(set(device_dates[dev])), args.site
+            )
+
+        jobs, sd_snapshots = resolve_job_destinations(
+            selected_sources=selected,
+            device_site_map=device_site_map,
+            dest_base=dest_base,
+            timestamp=timestamp,
+        )
+
+        # Space check
+        total_photos = sum(j.file_count for j in jobs if j.kind == "photos")
+        total_logs = sum(j.file_count for j in jobs if j.kind == "logs")
+        total_zero = sum(j.zero_byte_count for j in jobs if j.kind == "photos")
+        total_bytes = sum(j.total_bytes for j in jobs if not j.skip_copy)
+
+        est_new_bytes = 0
+        for job in jobs:
+            if job.skip_copy:
+                continue
+            dst_bytes = 0
+            if job.dst and job.dst.is_dir():
+                _, _, dst_bytes = catalog_tree(job.dst)
+            if job.total_bytes > dst_bytes:
+                est_new_bytes += job.total_bytes - dst_bytes
+
+        dest_avail = shutil.disk_usage(dest_mount).free
+        if est_new_bytes > dest_avail:
+            raise RuntimeError(
+                f"Insufficient space on {dest_mount}: {format_bytes(dest_avail)} free, "
+                f"need ~{format_bytes(est_new_bytes)}."
+            )
+
+        sd_backedup_writable = True
+        if not args.dry_run and not args.keep_source:
+            sd_backedup_writable, perm_warnings = check_purge_permissions(selected)
+            for warn in perm_warnings:
+                logger.log(warn)
+
+        logger.log("")
+        logger.log("=" * 72)
+        logger.log("  MOTHBOX SYNC PLAN")
+        logger.log("=" * 72)
+        logger.log(
+            "  Device -> Site    : "
+            + " ".join(f"{d}->{device_site_map[d]}" for d in sorted(device_site_map))
+        )
+        logger.log(
+            f"  Jobs Planned      : {len(jobs)} ({total_photos} photos, {total_logs} logs, "
+            f"0-byte photos: {total_zero})"
+        )
+        logger.log(
+            f"  Payload / Est New : {format_bytes(total_bytes)} / ~{format_bytes(est_new_bytes)}"
+        )
+        logger.log(f"  Dest Free Space   : {format_bytes(dest_avail)}")
+        logger.log(
+            f"  Verify Mode       : {'MD5 checksum + size' if args.checksum else 'Size + timestamp (2s) + Python byte walk'}"
+        )
+        logger.log(
+            f"  Cleanup After Ok  : {'NO (dry-run)' if args.dry_run else ('NO (--keep-source)' if args.keep_source else 'YES (verified move)')}"
+        )
+        logger.log("-" * 72)
+        for idx, job in enumerate(jobs, start=1):
+            skip_note = " [up-to-date, skip copy]" if job.skip_copy else ""
+            logger.log(
+                f"  [{idx:2d}] ({job.source_type} {job.kind:<6}) {job.src}\n"
+                f"       ==> {job.dst}{skip_note}"
+            )
+        logger.log("=" * 72)
+
+        if total_zero > 0:
+            logger.log(
+                f"  NOTE: {total_zero} zero-byte file(s) found (likely unclean field power loss); "
+                "they will still be copied and verified."
+            )
+
+        if not args.yes:
+            confirm = input("\nProceed with sync? [y/N]: ").strip().lower()
+            if confirm not in ("y", "yes"):
+                logger.log("Aborted by user.")
+                return 0
+
+        # Phase 1: rclone copy
+        logger.log("\n=== [1/3] Syncing media via rclone ===")
+        for job in jobs:
+            assert job.dst is not None
+            if job.skip_copy:
+                logger.log(f"-> [{job.source_type} {job.kind}] Already up-to-date: {job.dst} (skipped)")
+                continue
+            logger.log(f"\n-> [{job.source_type} {job.kind}] {job.src} ==> {job.dst}")
+            if not args.dry_run:
+                job.dst.mkdir(parents=True, exist_ok=True)
+            copy_cmd = [
+                "rclone",
+                "copy",
+                str(job.src),
+                str(job.dst),
+                "--modify-window",
+                "2s",
+                "--metadata=false",
+                "--progress",
+                "--stats",
+                "5s",
+                "--transfers",
+                "4",
+                "--checkers",
+                "8",
+                *_exclude_args(),
+            ]
+            if args.dry_run:
+                copy_cmd.append("--dry-run")
+            rc = run_rclone_streaming(copy_cmd, logger)
+            if rc != 0:
+                raise RuntimeError(f"rclone copy failed (exit {rc}) for {job.src}")
+
+        if args.dry_run:
+            logger.log("\n=== Dry-run complete (no files written, verified, or deleted) ===")
+            return 0
+
+        # Phase 2: 3-Gate Verification
+        logger.log("\n=== [2/3] Verifying every transferred file ===")
+        for job in jobs:
+            site = device_site_map[job.device]
+            report_dir = dest_base / f"{job.device}_{site}" / "backup_reports" / timestamp
+            verify_job(job, report_dir, use_checksum=args.checksum, logger=logger)
+
+        for mnt, log_dst in sd_snapshots:
+            copy_sd_config_snapshot(mnt, log_dst)
+
+        # Phase 3: Cleanup verified sources
+        logger.log("\n=== [3/3] Post-verification source cleanup ===")
+        if args.keep_source:
+            purge_status = ["Kept all source files (--keep-source)."]
+            logger.log(purge_status[0])
+        else:
+            purge_status = purge_verified_sources(selected, sd_backedup_writable, logger)
+
+        # Write per-device backup summary reports
+        dest_free_after = format_bytes(shutil.disk_usage(dest_mount).free)
+        for dev in sorted(device_site_map):
+            site = device_site_map[dev]
+            unit_dir = dest_base / f"{dev}_{site}"
+            report_dir = unit_dir / "backup_reports" / timestamp
+            report_dir.mkdir(parents=True, exist_ok=True)
+            summary_path = report_dir / "backup_summary.txt"
+            lines = [
+                "",
+                "=" * 72,
+                f"  MOTHBOX SYNC COMPLETE ({dev} @ {site})",
+                "=" * 72,
+                f"  Timestamp       : {timestamp}",
+                f"  Destination     : {unit_dir}",
+                f"  WD2TB Free Now  : {dest_free_after}",
+                f"  Cleanup Status  : {'; '.join(purge_status)}",
+                f"  Audit Reports   : {report_dir}",
+                "  Jobs Verified   :",
+            ]
+            for job in jobs:
+                if job.device == dev:
+                    lines.append(f"    - [{job.source_type} {job.kind}] {job.src} -> {job.dst}")
+            lines.append("=" * 72)
+            text = "\n".join(lines) + "\n"
+            summary_path.write_text(text, encoding="utf-8")
+            logger.log(text.rstrip())
+
+        return 0
+    except KeyboardInterrupt:
+        logger.log("\nInterrupted by user. No unverified deletions were performed.", stream=sys.stderr)
+        return 130
+    except Exception as exc:
+        logger.log(f"\nERROR: {exc}", stream=sys.stderr)
+        logger.log("Source files were left untouched.", stream=sys.stderr)
+        return 1
+    finally:
+        logger.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
