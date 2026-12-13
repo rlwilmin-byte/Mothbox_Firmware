@@ -54,9 +54,11 @@ print("----------------- KEEP INTERNET ON-------------------")
 
 # Define the path to your script (replace 'path/to/script' with the actual path)
 script_path = "/home/pi/Desktop/Mothbox/scripts/MothPower/stop_lowpower.sh"
+wifi_up_path = "/home/pi/Desktop/Mothbox/scripts/MothPower/powerup_wifi.sh"
 
 # Call the script using subprocess.run
 subprocess.run(["bash", script_path])  # explicit interpreter: never depend on the +x bit
+subprocess.run(["bash", wifi_up_path], check=False)
 
 print("WIFI Script execution completed!")
 

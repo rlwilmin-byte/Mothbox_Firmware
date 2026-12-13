@@ -275,6 +275,26 @@ def has_wired_ethernet_link(net_dir="/sys/class/net"):
     return None
 
 
+def heal_accesspopup_profile():
+    """Restores 0-byte AccessPopup.nmconnection from stranded atomic-write temp sibling if needed."""
+    nm_dir = "/etc/NetworkManager/system-connections"
+    ap_path = os.path.join(nm_dir, "AccessPopup.nmconnection")
+    try:
+        if os.path.isdir(nm_dir) and (not os.path.exists(ap_path) or os.path.getsize(ap_path) == 0):
+            backups = sorted(
+                p for p in glob.glob(os.path.join(nm_dir, "AccessPopup.nmconnection.*"))
+                if os.path.isfile(p) and os.path.getsize(p) > 100
+            )
+            if backups:
+                shutil.copy2(backups[-1], ap_path)
+                os.chmod(ap_path, 0o600)
+                os.chown(ap_path, 0, 0)
+                subprocess.run(["nmcli", "connection", "reload"], check=False, capture_output=True, timeout=10)
+                print(f"[NET] Healed 0-byte AccessPopup.nmconnection from {os.path.basename(backups[-1])}")
+    except Exception as e:
+        print(f"[NET] AccessPopup profile check skipped: {e}")
+
+
 def set_wifi_radio(enabled):
     """
     Brings Wi-Fi radio up (stopping lowpower.timer and unblocking rfkill/nmcli)
@@ -283,6 +303,9 @@ def set_wifi_radio(enabled):
     MOTHPOWER = "/home/pi/Desktop/Mothbox/scripts/MothPower"
     if enabled:
         print("[NET] Bringing up Wi-Fi and stopping lowpower.timer")
+        _heal_ap = globals().get("heal_accesspopup_profile")
+        if callable(_heal_ap):
+            _heal_ap()
         for cmd in (
             ["bash", f"{MOTHPOWER}/stop_lowpower.sh"],
             ["systemctl", "stop", "lowpower.timer"],
@@ -427,8 +450,12 @@ def configure_wifi_for_mode(mode, enable_wifi=False, network_interface="auto", d
             subprocess.run(["bash", f"{MOTHPOWER}/lowpower.sh"], check=False)
         else:
             print(f"Mode is {mode} (enable_wifi={enable_wifi}) -- enabling wifi")
+            _heal_ap = globals().get("heal_accesspopup_profile")
+            if callable(_heal_ap):
+                _heal_ap()
             subprocess.run(["bash", f"{MOTHPOWER}/stop_lowpower.sh"], check=False)
             subprocess.run(["bash", f"{MOTHPOWER}/powerup_wifi.sh"], check=False)
+            subprocess.run(["nmcli", "radio", "wifi", "on"], check=False)
     elif defer_wifi_block:
         print(f"Mode is {mode} (SYNC candidate) -- deferring network configuration to SYNC mode")
     else:
@@ -1030,12 +1057,22 @@ def load_settings(filename):
                 elif setting == "sync_enabled":
                     result["sync_enabled"] = value.strip().lower() in ("true", "1", "yes")
                 elif setting == "sync_hour":
-                    sh = int(value)
-                    if 0 <= sh <= 23:
-                        result["sync_hour"] = sh
+                    raw_sh = str(value).strip()
+                    if ";" in raw_sh or "," in raw_sh:
+                        tokens = [t.strip() for t in raw_sh.replace(";", ",").split(",") if t.strip()]
+                        parsed_hours = [int(t) for t in tokens]
+                        if parsed_hours and all(0 <= h <= 23 for h in parsed_hours):
+                            result["sync_hour"] = ";".join(str(h) for h in parsed_hours)
+                        else:
+                            print(f"WARNING: sync_hour={raw_sh} outside 0-23, using 12")
+                            result["sync_hour"] = 12
                     else:
-                        print(f"WARNING: sync_hour={sh} outside 0-23, using 12")
-                        result["sync_hour"] = 12
+                        sh = int(raw_sh)
+                        if 0 <= sh <= 23:
+                            result["sync_hour"] = sh
+                        else:
+                            print(f"WARNING: sync_hour={sh} outside 0-23, using 12")
+                            result["sync_hour"] = 12
                 elif setting == "sync_runtime":
                     sr = int(value)
                     if 1 <= sr <= 360:
@@ -1986,16 +2023,28 @@ def provision_wifi(ssid, password):
         return False
 
     print(f"New WiFi SSID detected: '{ssid}' -- attempting to add and connect...")
-    try:
-        subprocess.run(
-            ["nmcli", "dev", "wifi", "connect", ssid, "password", password],
-            check=True
-        )
-        print(f"[OK] Successfully added and connected to WiFi network: '{ssid}'")
-        return True
-    except subprocess.CalledProcessError as error:
-        print(f"[!] Failed to connect to WiFi network '{ssid}': {error}")
-        return False
+    last_err = None
+    for attempt in range(1, 4):
+        try:
+            subprocess.run(["nmcli", "dev", "wifi", "rescan"], check=False, capture_output=True, timeout=10)
+        except Exception:
+            pass
+        time.sleep(3)
+        try:
+            subprocess.run(
+                ["nmcli", "dev", "wifi", "connect", ssid, "password", password],
+                check=True,
+                timeout=30,
+            )
+            print(f"[OK] Successfully added and connected to WiFi network: '{ssid}' (attempt {attempt})")
+            return True
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            last_err = error
+            print(f"[!] WiFi connect attempt {attempt}/3 to '{ssid}' failed: {error}")
+            if attempt < 3:
+                time.sleep(4)
+    print(f"[!] Failed to connect to WiFi network '{ssid}' after 3 attempts: {last_err}")
+    return False
 
 
 def handle_wifi_provisioning(ssid, password, mode):
@@ -2041,7 +2090,7 @@ def handle_wifi_provisioning(ssid, password, mode):
         has_new_ssid = True
         has_new_pass = bool(pending_pass)
 
-    wifi_modes = {"DEBUG", "HI_POW", "PARTY"}
+    wifi_modes = {"DEBUG", "HI_POW", "PARTY", "SYNC"}
 
     if mode in wifi_modes or settings.get("enable_wifi", False):
         # Wifi is up -- attempt provisioning now
@@ -2251,12 +2300,17 @@ def calculate_next_dual_wakeup(
     now_local = now_utc + offset_td
 
     sync_enabled = _parse_bool_setting(settings.get("sync_enabled", False), default=False)
+    raw_sh = settings.get("sync_hour", 12)
+    sync_hours = []
     try:
-        sync_hour = int(settings.get("sync_hour", 12))
-        if not 0 <= sync_hour <= 23:
-            sync_hour = 12
+        tokens = [t.strip() for t in str(raw_sh).replace(";", ",").split(",") if t.strip()]
+        parsed_sh = [int(t) for t in tokens]
+        if parsed_sh and all(0 <= h <= 23 for h in parsed_sh):
+            sync_hours = sorted(set(parsed_sh))
+        else:
+            sync_hours = [12]
     except (ValueError, TypeError):
-        sync_hour = 12
+        sync_hours = [12]
 
     start_date = _parse_deploy_date(settings.get("deploy_start_date", ""))
     end_date = _parse_deploy_date(settings.get("deploy_end_date", ""))
@@ -2288,16 +2342,21 @@ def calculate_next_dual_wakeup(
         sync_search_utc = now_utc
         if skip_current_sync_window:
             grace_td = datetime.timedelta(minutes=EARLY_WAKE_GRACE_MIN)
+            matched = False
             for day_offset in (0, 1):
-                slot_local = datetime.datetime.combine(
-                    now_local.date() + datetime.timedelta(days=day_offset),
-                    datetime.time(hour=sync_hour, minute=0),
-                    tzinfo=now_local.tzinfo,
-                )
-                if slot_local - grace_td <= now_local < slot_local + datetime.timedelta(seconds=60):
-                    sync_search_utc = (slot_local + datetime.timedelta(seconds=60)) - offset_td
+                for sh in sync_hours:
+                    slot_local = datetime.datetime.combine(
+                        now_local.date() + datetime.timedelta(days=day_offset),
+                        datetime.time(hour=sh, minute=0),
+                        tzinfo=now_local.tzinfo,
+                    )
+                    if slot_local - grace_td <= now_local < slot_local + datetime.timedelta(seconds=60):
+                        sync_search_utc = (slot_local + datetime.timedelta(seconds=60)) - offset_td
+                        matched = True
+                        break
+                if matched:
                     break
-        sync_cron = f"0 {sync_hour} * * *"
+        sync_cron = f"0 {','.join(str(h) for h in sync_hours)} * * *"
         next_sync_epoch = _calculate_cron_event(sync_cron, utcOff, base_time=sync_search_utc)
 
     candidates = [t for t in (next_capture_epoch, next_sync_epoch) if t is not None]
@@ -2675,12 +2734,17 @@ def is_now_in_sync_window(settings, now_dt=None, grace_minutes=EARLY_WAKE_GRACE_
     if not _parse_bool_setting(settings.get("sync_enabled", False), default=False):
         return False
 
+    raw_sh = settings.get("sync_hour", 12)
+    sync_hours = []
     try:
-        sync_hour = int(settings.get("sync_hour", 12))
-        if not 0 <= sync_hour <= 23:
-            sync_hour = 12
+        tokens = [t.strip() for t in str(raw_sh).replace(";", ",").split(",") if t.strip()]
+        parsed_sh = [int(t) for t in tokens]
+        if parsed_sh and all(0 <= h <= 23 for h in parsed_sh):
+            sync_hours = sorted(set(parsed_sh))
+        else:
+            sync_hours = [12]
     except (ValueError, TypeError):
-        sync_hour = 12
+        sync_hours = [12]
 
     try:
         sync_runtime = int(settings.get("sync_runtime", 90))
@@ -2694,10 +2758,11 @@ def is_now_in_sync_window(settings, now_dt=None, grace_minutes=EARLY_WAKE_GRACE_
 
     for day_offset in (1, 0, -1):
         day = now.date() + datetime.timedelta(days=day_offset)
-        slot_start = datetime.datetime.combine(day, datetime.time(hour=sync_hour, minute=0))
-        slot_end = slot_start + datetime.timedelta(minutes=sync_runtime)
-        if slot_start - grace <= now < slot_end:
-            return True
+        for sh in sync_hours:
+            slot_start = datetime.datetime.combine(day, datetime.time(hour=sh, minute=0))
+            slot_end = slot_start + datetime.timedelta(minutes=sync_runtime)
+            if slot_start - grace <= now < slot_end:
+                return True
     return False
 
 
@@ -2860,6 +2925,160 @@ def wait_until_sync_window_end(deadline_epoch, now_fn=None, sleep_fn=None, poll_
     return waited
 
 
+def maybe_bootstrap_remote_node(
+    settings,
+    cron_expression,
+    utc_off,
+    next_epoch_time=None,
+    hold_initial_ssh_window=False,
+    hw=None,
+):
+    """
+    One-time headless remote node bootstrap for unattended production deployment:
+      - Ensures Wi-Fi/Ethernet is brought up and CSV Wi-Fi credentials are provisioned
+      - Installs rclone, tailscale, Pi 5 watchdog, and logrotate via setup_remote_node.sh
+      - Authenticates Tailscale with SSH enabled using CONTROL_ROOT/.tailscale_auth_key
+        and deletes the one-time key file upon success
+      - Optionally holds an initial 30-minute SSH check-in window (capped before next
+        scheduled wake) so the operator can finish interactive rclone OAuth setup
+    """
+    auth_key_file = os.path.join(CONTROL_ROOT, ".tailscale_auth_key")
+    marker_file = os.path.join(CONTROL_ROOT, "remote_node_bootstrapped.txt")
+
+    if not settings.get("sync_enabled", False):
+        return False
+
+    if (
+        read_control("remote_node_bootstrapped", "") == "done"
+        and not os.path.isfile(auth_key_file)
+        and shutil.which("tailscale")
+        and shutil.which("rclone")
+    ):
+        return False
+
+    log_section("BOOTSTRAP -- First-Boot Remote Node & Tailscale Provisioning")
+
+    try:
+        with open(BOOT_LOCK, "w") as f:
+            f.write("bootstrapping\n")
+    except (PermissionError, OSError):
+        pass
+
+    if hold_initial_ssh_window:
+        stopcron()
+
+    hw_obj = hw if hw is not None else globals().get("mothbox_hw")
+    if hw_obj is not None:
+        try:
+            hw_obj.attract_off()
+            hw_obj.rail_12v(False)
+        except Exception as e:
+            log_warn(f"[BOOTSTRAP] Could not force lights/12V off via mothbox_hw: {e}")
+
+    iface_pref = settings.get("network_interface", "auto")
+    selected_iface = select_and_bring_up_network(iface_pref, carrier_wait_s=3)
+    log_info(f"[BOOTSTRAP] Network interface selected: {selected_iface} (configured={iface_pref})")
+
+    if selected_iface == "wifi":
+        handle_wifi_provisioning(settings.get("ssid", None), settings.get("wifipass", None), "SYNC")
+
+    connected = wait_for_network_connectivity(timeout_s=90)
+    if not connected:
+        log_warn("[BOOTSTRAP] Internet not reachable yet -- keeping .tailscale_auth_key for next boot.")
+        if not settings.get("enable_wifi", False):
+            set_wifi_radio(False)
+        return False
+
+    sync_ntp_and_rtc(cron_expression, utc_off, settings)
+
+    setup_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts", "setup_remote_node.sh")
+    if os.path.exists(setup_script):
+        log_info(f"[BOOTSTRAP] Running {setup_script} (installing rclone, tailscale, watchdog, logrotate)...")
+        try:
+            env = dict(os.environ)
+            env["DEBIAN_FRONTEND"] = "noninteractive"
+            res = subprocess.run(["bash", setup_script], env=env, check=False, timeout=480)
+            if res.returncode == 0:
+                log_ok("[BOOTSTRAP] setup_remote_node.sh completed.")
+            else:
+                log_warn(f"[BOOTSTRAP] setup_remote_node.sh exited with code {res.returncode}.")
+        except Exception as e:
+            log_warn(f"[BOOTSTRAP] setup_remote_node.sh failed: {e}")
+    else:
+        log_warn(f"[BOOTSTRAP] setup_remote_node.sh not found at {setup_script}")
+
+    ensure_tailscaled_active()
+    time.sleep(2.0)
+
+    if os.path.isfile(auth_key_file):
+        try:
+            with open(auth_key_file, "r", encoding="utf-8") as kf:
+                ts_key = kf.read().strip()
+        except Exception as e:
+            log_warn(f"[BOOTSTRAP] Failed to read {auth_key_file}: {e}")
+            ts_key = ""
+
+        box_name = str(read_control("name", "mothbox") or "mothbox")
+        ts_host = "mothbox-" + (re.sub(r"[^a-z0-9-]+", "-", box_name.lower()).strip("-") or "node")
+
+        if ts_key:
+            log_info(f"[BOOTSTRAP] Authenticating Tailscale SSH as '{ts_host}'...")
+            try:
+                ts_res = subprocess.run(
+                    ["tailscale", "up", "--ssh", f"--auth-key={ts_key}", f"--hostname={ts_host}"],
+                    check=False,
+                    timeout=90,
+                )
+                if ts_res.returncode == 0:
+                    try:
+                        os.remove(auth_key_file)
+                    except OSError:
+                        pass
+                    atomic_update_kv(marker_file, "remote_node_bootstrapped", "done")
+                    log_ok(f"[BOOTSTRAP] Tailscale SSH authenticated as '{ts_host}'; auth key removed.")
+                else:
+                    log_warn(f"[BOOTSTRAP] tailscale up returned code {ts_res.returncode} -- keeping auth key for retry.")
+            except Exception as e:
+                log_warn(f"[BOOTSTRAP] tailscale up failed: {e}")
+    elif shutil.which("tailscale") and shutil.which("rclone"):
+        atomic_update_kv(marker_file, "remote_node_bootstrapped", "done")
+
+    if hold_initial_ssh_window:
+        fresh_next = next_epoch_time
+        try:
+            fresh_next = calculate_next_event(cron_expression, utc_off, settings=settings)
+            clear_wakeup_alarm()
+            set_wakeup_alarm(fresh_next)
+            log_ok(f"[BOOTSTRAP] Next wake re-armed: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(fresh_next))}")
+        except Exception as e:
+            log_warn(f"[BOOTSTRAP] Could not recompute next wake: {e}")
+
+        deadline = time.time() + (30 * 60)
+        if fresh_next:
+            deadline = min(deadline, fresh_next - 180)
+
+        if deadline > time.time() + 30:
+            atomic_update_kv(os.path.join(CONTROL_ROOT, "mode.txt"), "mode", "SYNC")
+            log_ok(
+                f"[BOOTSTRAP] Holding initial SSH check-in window until "
+                f"{time.strftime('%H:%M:%S', time.localtime(deadline))}."
+            )
+            wait_until_sync_window_end(deadline)
+            max_ext = max(0, int((fresh_next - 120) - deadline)) if fresh_next else 3600
+            wait_for_hold_awake_or_ssh(
+                deadline,
+                max_extension_s=min(3600, max_ext),
+                increment_s=15 * 60,
+            )
+            atomic_update_kv(os.path.join(CONTROL_ROOT, "mode.txt"), "mode", "STANDBY")
+        else:
+            log_info("[BOOTSTRAP] Next scheduled wake is imminent -- skipping initial SSH hold window.")
+    elif not settings.get("enable_wifi", False) and not os.path.exists(marker_file):
+        set_wifi_radio(False)
+
+    return True
+
+
 def run_sync_session(settings, cron_expression, utc_off, bat20_volts, hw=None):
     """
     Executes the daytime SYNC mode workflow:
@@ -2904,11 +3123,20 @@ def run_sync_session(settings, cron_expression, utc_off, bat20_volts, hw=None):
     selected_iface = select_and_bring_up_network(iface_pref, carrier_wait_s=3)
     log_info(f"[SYNC] Network interface selected: {selected_iface} (configured={iface_pref})")
 
+    if selected_iface == "wifi":
+        _wifi_prov = globals().get("handle_wifi_provisioning")
+        if callable(_wifi_prov):
+            _wifi_prov(settings.get("ssid", None), settings.get("wifipass", None), "SYNC")
+
     connected = wait_for_network_connectivity(timeout_s=90)
     if connected:
         sync_ntp_and_rtc(cron_expression, utc_off, settings)
     else:
         log_warn("[SYNC] Proceeding without confirmed internet connectivity.")
+
+    _bootstrap_fn = globals().get("maybe_bootstrap_remote_node")
+    if callable(_bootstrap_fn):
+        _bootstrap_fn(settings, cron_expression, utc_off, hold_initial_ssh_window=False, hw=hw_obj)
 
     ensure_tailscaled_active()
 
@@ -3659,6 +3887,14 @@ if __name__ == "__main__":
             if is_now_in_schedule(schedule_to_check, runtime):
                 now_is_in_schedule = 1
                 log_ok("Within schedule window -- staying awake.")
+                maybe_bootstrap_remote_node(
+                    settings,
+                    cron_expression,
+                    utc_off,
+                    next_epoch_time=next_epoch_time,
+                    hold_initial_ssh_window=False,
+                    hw=mothbox_hw,
+                )
             elif is_now_in_sync_window(settings):
                 now_is_in_schedule = 0
                 mode = "SYNC"
@@ -3677,6 +3913,15 @@ if __name__ == "__main__":
                 # 8x warning right after the check, on whichever path we took.
                 if camera_ok:
                     run_cmd("python3 /home/pi/Desktop/Mothbox/scripts/blink_standby.py 2 0.125")
+
+                maybe_bootstrap_remote_node(
+                    settings,
+                    cron_expression,
+                    utc_off,
+                    next_epoch_time=next_epoch_time,
+                    hold_initial_ssh_window=True,
+                    hw=mothbox_hw,
+                )
 
                 log_section("STANDBY -- Sensors & Diagnostics")
                 run_script("/home/pi/Desktop/Mothbox/Diagnostics.py", "Standby_Check", show_output=True)
