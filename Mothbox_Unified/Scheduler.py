@@ -2847,14 +2847,15 @@ def ensure_tailscaled_active():
 
 
 def has_active_ssh_sessions(who_fn=None):
-    """Returns True if `who` reports any active login/SSH sessions."""
+    """Returns True if `who` reports any active remote SSH/PTS login sessions (ignores local tty1 autologin)."""
     try:
         if who_fn is not None:
             out = who_fn()
         else:
             res = subprocess.run(["who"], capture_output=True, text=True, timeout=10)
             out = res.stdout if res.returncode == 0 else ""
-        return bool(str(out or "").strip())
+        lines = [ln.strip() for ln in str(out or "").splitlines() if ln.strip()]
+        return any("pts/" in ln for ln in lines)
     except Exception:
         return False
 

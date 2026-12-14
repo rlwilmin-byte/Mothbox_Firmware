@@ -611,6 +611,18 @@ class TestSyncModeGuardsAndHoldAwake(unittest.TestCase):
         self.assertEqual(exts, 8)
         self.assertEqual(sum(slept), 7200.0)
 
+        # 4. Local console autologin (tty1) alone must NOT trigger SSH extensions
+        slept.clear()
+        exts_tty = wait_fn(
+            1000.0,
+            sleep_fn=slept.append,
+            who_fn=lambda: "pi       tty1         Dec 14 16:00\n",
+            now_fn=lambda: 1000.0,
+            hold_file=str(hold_file),
+        )
+        self.assertEqual(exts_tty, 0)
+        self.assertEqual(slept, [])
+
     def test_wait_until_sync_window_end_waits_until_deadline(self):
         wait_window = self.scope["wait_until_sync_window_end"]
         # Already elapsed -> returns 0 immediately without sleeping
